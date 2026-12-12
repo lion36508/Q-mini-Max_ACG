@@ -15,6 +15,10 @@ from .core.wave_field import WaveState
 from .core.plasticity import ChunkedOrthogonalPlasticity
 from .reasoning.hamiltonian import RoutedHamiltonianAttractors
 from .reasoning.sheaf_energy import AnchoredSheafEnergy
+from .reasoning.exact_alu import exact_alu
+from .reasoning.law_discovery import discover_polynomial_rule,verify_rule
+from .workspace.efe_guard import select_safe_action
+from .workspace.sleep_replay import guarded_consolidation
 from .perception.multimodal import MultimodalPerception
 from .perception.byte_patcher import EntropyWeightedBytePatcher,EntropyBytePatchOutput
 from .workspace.interoception import InteroceptionEngine,InteroceptionOutput
@@ -376,6 +380,30 @@ class SECEOmegaEngine(nn.Module):
     @torch.no_grad()
     def update_world_target(self,momentum:float=0.99)->None:
         self.world_model.update_target(momentum)
+
+    @staticmethod
+    def exact_arithmetic(operation:str,left:int|float,right:int|float):
+        """Run supported rational ALU operations without evaluating source text."""
+        return exact_alu(operation,left,right)
+
+    @staticmethod
+    def discover_exact_rule(values,*,max_degree:int=4):
+        """Fit a short exact finite-difference rule from supplied observations."""
+        return discover_polynomial_rule(values,max_degree=max_degree)
+
+    @staticmethod
+    def verify_exact_rule(rule,observations)->bool:
+        return verify_rule(rule,observations)
+
+    @staticmethod
+    def select_safe_action(utilities,risks,ambiguities,allowed_actions,**kwargs):
+        """Score candidate actions; the model does not execute selected actions."""
+        return select_safe_action(utilities,risks,ambiguities,allowed_actions,**kwargs)
+
+    @staticmethod
+    def guarded_sleep_consolidation(model:nn.Module,update,anchor_metric,*,max_degradation:float=0.0):
+        """Apply a proposed consolidation update only if the anchor metric is preserved."""
+        return guarded_consolidation(model,update,anchor_metric,max_degradation=max_degradation)
 
     @torch.no_grad()
     def update_social_beliefs(self,state:SECEState,evidence_log_likelihood:dict[str,float],

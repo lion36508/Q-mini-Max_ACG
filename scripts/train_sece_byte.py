@@ -123,7 +123,7 @@ def main():
     train_windows=make_windows(train_data,args.sequence_length)
     validation_windows=make_windows(validation_data,args.sequence_length)
     train_hash=file_sha256(train_path)
-    validation_hash=file_sha256(Path(args.validation_data).expanduser()) if args.validation_data else hashlib.sha256(validation_data.numpy().tobytes()).hexdigest()
+    validation_hash=file_sha256(Path(args.validation_data).expanduser()) if args.validation_data else hashlib.sha256(bytes(validation_data.tolist())).hexdigest()
 
     if args.precision=="fp32": amp_dtype=None
     elif args.precision=="bf16": amp_dtype=torch.bfloat16

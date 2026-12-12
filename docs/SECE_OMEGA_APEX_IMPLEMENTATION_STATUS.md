@@ -20,6 +20,8 @@
 - Anchored Sheaf residuals, exact rational ALU and finite-difference law discovery.
 - MTP-4 heads, Stage-1 masked byte/MTP objective and Stage-2 loss composition.
 - Recursive self-model, attention schema, confidence/abstain signals and four-specialist ANW workspace.
+- Exposed exact rational ALU, finite-difference law discovery, risk-guarded action scoring and guarded sleep-consolidation rollback through model APIs.
+- Somatic reasoning-step budget now increases with either urgency or patience; high fear no longer accidentally reduces internal refinement steps.
 - Functional interoception and four bounded somatic control proxies; neutral mode is Stage-1 default.
 - Integrated JEPA-style latent world model with explicit caller-supplied action/next-observation pairs, optional counterfactual prediction and EMA target update. It does not execute a world or provide causal identification by itself.
 - Evidence-weighted social hypothesis update; user assertion is not treated as proof.
@@ -43,6 +45,7 @@
 - tests/test_sece_grounded_memory.py: entropy patcher, exact recall, session separation and time-jump checks.
 - tests/test_sece_session_persistence.py: versioned save/resume, restricted load and checksum validation.
 - tests/test_sece_world_model_integration.py: JEPA loss, action contract, counterfactual prediction and evidence-weighted beliefs.
+- tests/test_sece_reasoning_spine.py: somatic step modulation, integrity write-freeze, exact ALU/law, EFE guard and sleep rollback.
 - tests/test_sece_quantized_linear.py: full-to-hard annealing, partial-group RMS scale, STE gradient and recursive Linear conversion.
 - tests/test_sece_training_runner.py: tiny CPU train/save/resume integration test with data hash checks.
 

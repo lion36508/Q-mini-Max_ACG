@@ -236,3 +236,8 @@ The small SECE engine converts its ordinary Linear leaves to STE-capable `FiveSy
 
 
 The Stage-1 trainer now enables the five-symbol STE quantization schedule (0→hard over the first 10% of steps). Inference/export must restore the trained schedule explicitly with `model.set_quantization_schedule(step, total_steps, enabled=True)`; saved state-dicts do not secretly toggle the quantizer.
+
+
+### Reasoning and integrity controls
+
+The model exposes deterministic rational arithmetic, exact finite-difference rule discovery, evidence-weighted belief updates, risk-limited safe-action scoring and a guarded consolidation hook that rolls back if an anchor metric regresses. The somatic budget is bounded to 1–8 internal steps; urgency or patience can raise the budget, while severe integrity threat can freeze fast-memory writes.

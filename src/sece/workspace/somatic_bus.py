@@ -45,7 +45,11 @@ class SomaticNeuromodulatoryBus:
         cortisol=torch.sigmoid(integrity_error+fear-valence)
         gain=self.base_learning_rate*(0.2+1.8*dopamine)
         friction=self.base_friction*(1.0+norepinephrine)
-        steps=self.min_steps+torch.round(serotonin*(self.max_steps-self.min_steps)).long()
+        # Either urgent norepinephrine (risk/error) or high serotonin
+        # (patience) can allocate more internal refinement steps. Fear must
+        # never reduce the reasoning budget simply because serotonin falls.
+        reasoning_drive=1.0-(1.0-norepinephrine)*(1.0-serotonin)
+        steps=self.min_steps+torch.round(reasoning_drive*(self.max_steps-self.min_steps)).long()
         threshold=(0.8-0.6*norepinephrine).clamp(0.1,0.8)
         freeze=cortisol>=self.freeze_threshold
         return SomaticControl(dopamine,norepinephrine,serotonin,cortisol,gain,friction,
