@@ -1,14 +1,23 @@
-# Opponent baseline specification. Train with matched tokenizer/data/tokens/optimizer.
+# Conventional raw-byte decoder-only Transformer opponent.
+# The code-level default config instantiates 35,000,248 parameters.
 model:
   name: Transformer-35M-Opponent
-  target_parameters: 35000000
   architecture: decoder_only_transformer
-  attention: causal
-  tokenizer: raw_byte_256
+  vocabulary: 256
+  d_model: 512
+  layers: 12
+  attention: causal_multi_head_attention
+  attention_heads: 8
+  feed_forward_width: 1786
+  max_sequence_length: 512
+  tied_byte_embedding_and_output_head: true
+  parameter_count: 35000248
 training_match:
+  tokenizer: raw_byte_256
   dataset_manifest: required
   token_budget: required
   optimizer_and_schedule: required
   seed_set: required
   inference_compute_budget: required
-status: baseline_spec_not_trained
+  evaluation_suite: same_as_sece_35m
+status: executable_baseline_not_trained

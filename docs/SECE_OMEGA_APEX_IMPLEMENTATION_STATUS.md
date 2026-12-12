@@ -27,6 +27,7 @@
 - Versioned SECEState save/resume, atomic local session checkpoints, restricted weights-only deserialization and payload checksum validation.
 - JEPA, EFE, ToM, sleep/replay and landmark helpers as composable model-side primitives.
 - Exact 10M/35M/2.02B ledgers, zero-allocation 2.02B meta shape graph and CLI verifier.
+- Executable conventional raw-byte 35M Transformer opponent at 35,000,248 parameters, with causal-prefix unit test; it has not yet been trained or benchmarked against a fully executable 35M SECE graph.
 
 ## Scale and verification files
 

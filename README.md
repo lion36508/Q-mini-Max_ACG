@@ -218,3 +218,8 @@ Use `save_session_state(path, state)` and `load_session_state(path)` to atomical
 ### JEPA world-model and evidence-weighted belief interfaces
 
 `SECEOmegaEngine.forward(..., world_action=..., next_observation_target=...)` optionally returns a JEPA-style latent prediction loss. `predict_counterfactual` accepts candidate latent interventions, but does not execute them. `update_world_target` performs an explicit EMA update. `update_social_beliefs` applies finite, evidence-weighted posterior updates rather than accepting statements as ground truth.
+
+
+### Executable 35M Transformer opponent
+
+`baselines/transformer_matched.py` contains a conventional causal raw-byte Transformer with tied embedding/output weights. Its default parameter count is **35,000,248** and its tests verify causal masking. It is a baseline implementation only; neither this opponent nor an executable 35M SECE flagship graph has been trained for a matched benchmark yet.

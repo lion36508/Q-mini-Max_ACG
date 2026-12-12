@@ -138,7 +138,7 @@ Stage 2 adds supplied world-prediction, calibration, causal-consistency and safe
 - `configs/sece_10m_dev.yaml`: (d=416,L=6), target ledger 10,000,000.
 - `configs/sece_35m_bench.yaml`: (d=512,L=12), target ledger 35,000,000.
 - `configs/sece_2b_flagship.yaml`: (d=2048,L=24), target ledger 2,019,977,312.
-- `configs/transformer_35m_opp.yaml`: matched-opponent specification; not trained.
+- `configs/transformer_35m_opp.yaml` and `baselines/transformer_matched.py`: conventional raw-byte MHA decoder opponent with 35,000,248 parameters (35M target), causal-prefix tested; not trained.
 
 The 10M/35M exact ledger configs are verified by helper factories and tests. This does not mean the small-width `SECEOmegaEngine` instantiated with arbitrary constructor arguments automatically has those exact totals.
 
