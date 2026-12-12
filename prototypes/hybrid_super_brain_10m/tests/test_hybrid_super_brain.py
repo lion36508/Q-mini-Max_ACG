@@ -271,7 +271,7 @@ class TestHybridSuperBrain(unittest.TestCase):
         with torch.no_grad():
             model.refinement.depth_controller.weight.zero_()
             model.refinement.depth_controller.bias.copy_(
-                torch.tensor([10.0, -10.0, -10.0])
+                torch.tensor([10.0, -10.0, -10.0, -10.0])
             )
         ids = torch.randint(0, model.config.vocab_size, (2, 7))
         with torch.inference_mode():
