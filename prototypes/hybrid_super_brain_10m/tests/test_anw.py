@@ -47,6 +47,49 @@ class TestANWRuntime(unittest.TestCase):
         actual.square().mean().backward()
         self.assertTrue(torch.isfinite(x.grad).all())
 
+    def test_attention_streaming_cache_matches_one_shot(self):
+        module = SlidingWindowCausalAttention(16, 4, 3).eval()
+        sequence = torch.randn(2, 11, 16)
+        with torch.no_grad():
+            one_shot = module(sequence)
+            first, cache = module.forward_chunk(sequence[:, :4])
+            second, cache = module.forward_chunk(sequence[:, 4:8], cache)
+            third, cache = module.forward_chunk(sequence[:, 8:], cache)
+        chunked = torch.cat((first, second, third), dim=1)
+        self.assertTrue(torch.allclose(one_shot, chunked, atol=1e-6, rtol=1e-6))
+        self.assertEqual(cache[0].shape[-2], 2)
+
+    def test_encode_sequence_chunk_resume_matches_full_sequence(self):
+        module = ANWCore(self.config).eval()
+        sequence = torch.randn(2, 9, 16)
+        with torch.no_grad():
+            full_encoded, full_state, _, _ = module.encode_sequence(
+                sequence, module.initial_state(2)
+            )
+            _, first_state, _, _ = module.encode_sequence(
+                sequence[:, :4], module.initial_state(2)
+            )
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "stream_state.pt"
+            first_state.save(path)
+            resumed_state = ANWSessionState.load(path, config=self.config)
+        with torch.no_grad():
+            second_encoded, resumed_state, _, _ = module.encode_sequence(
+                sequence[:, 4:], resumed_state
+            )
+        combined = torch.cat((module.local_attention(sequence[:, :0]), second_encoded), dim=1) if False else None
+        # Recompute the first chunk's encoded outputs and compare the combined stream.
+        with torch.no_grad():
+            first_encoded, _, _, _ = module.encode_sequence(
+                sequence[:, :4], module.initial_state(2)
+            )
+        combined = torch.cat((first_encoded, second_encoded), dim=1)
+        self.assertTrue(torch.allclose(full_encoded, combined, atol=1e-6, rtol=1e-6))
+        self.assertTrue(torch.allclose(full_state.workspace, resumed_state.workspace, atol=1e-6, rtol=1e-6))
+        self.assertTrue(torch.allclose(full_state.self_state, resumed_state.self_state, atol=1e-6, rtol=1e-6))
+        self.assertTrue(torch.equal(full_state.attention_key_cache, resumed_state.attention_key_cache))
+        self.assertTrue(torch.equal(full_state.attention_value_cache, resumed_state.attention_value_cache))
+
     def test_workspace_selects_exact_top_k_including_ties(self):
         module = ANWCore(self.config)
         # Force every specialist score to tie; index-based top-k must still
@@ -77,6 +120,8 @@ class TestANWRuntime(unittest.TestCase):
         self.assertEqual(loaded.tick_count, a.tick_count)
         self.assertTrue(torch.equal(loaded.workspace, a.workspace))
         self.assertTrue(torch.equal(loaded.self_state, a.self_state))
+        self.assertIsNone(loaded.attention_key_cache)
+        self.assertIsNone(loaded.attention_value_cache)
 
     def test_sequence_encoder_connects_local_attention_and_workspace(self):
         module = ANWCore(self.config).eval()
@@ -87,6 +132,8 @@ class TestANWRuntime(unittest.TestCase):
         )
         self.assertEqual(tuple(encoded.shape), (2, 5, 16))
         self.assertEqual(updated.tick_count, 5)
+        self.assertEqual(updated.attention_key_cache.shape[-2], 2)
+        self.assertEqual(updated.attention_value_cache.shape[-2], 2)
         self.assertEqual(len(diagnostics), 5)
         self.assertEqual(len(retrieved), 5)
         self.assertTrue(all(len(batch_matches) == 0 for batch_matches in retrieved))
