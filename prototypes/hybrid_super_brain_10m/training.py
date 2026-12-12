@@ -268,8 +268,11 @@ class StatefulBatcher:
     """CPU-generator-backed batch order whose exact cursor can be checkpointed."""
 
     def __init__(self, dataset: TokenizedJsonlDataset, batch_size: int, seed: int) -> None:
-        if batch_size <= 0 or seed < 0:
-            raise ValueError("batch_size must be positive and seed non-negative")
+        if (
+            not isinstance(batch_size, int) or isinstance(batch_size, bool) or batch_size <= 0
+            or not isinstance(seed, int) or isinstance(seed, bool) or seed < 0
+        ):
+            raise ValueError("batch_size must be positive and seed a non-negative integer")
         self.dataset = dataset
         self.batch_size = batch_size
         self.generator = torch.Generator(device="cpu")
@@ -368,8 +371,12 @@ class TrainingConfig:
             self.learning_rate, self.weight_decay, self.beta1, self.beta2,
             self.adam_eps, self.max_grad_norm,
         )
-        if any(not math.isfinite(float(value)) for value in float_fields):
-            raise ValueError("optimizer settings must be finite")
+        if any(
+            not isinstance(value, (int, float)) or isinstance(value, bool)
+            or not math.isfinite(float(value))
+            for value in float_fields
+        ):
+            raise ValueError("optimizer settings must be finite numbers")
         if self.max_steps <= 0 or self.batch_size <= 0 or self.block_size < 2:
             raise ValueError("max_steps/batch_size must be positive and block_size >= 2")
         if self.grad_accum_steps <= 0:
@@ -621,28 +628,33 @@ class PrototypeTrainer:
             if payload.get(key) != value:
                 raise ValueError(f"checkpoint {key} mismatch; refusing unsafe resume")
         global_step = payload.get("global_step")
-        if not isinstance(global_step, int) or not 0 <= global_step <= self.config.max_steps:
+        if not isinstance(global_step, int) or isinstance(global_step, bool) or not 0 <= global_step <= self.config.max_steps:
             raise ValueError("checkpoint global_step is invalid")
+        batcher_state = payload.get("batcher_state")
+        if batcher is not None:
+            if not isinstance(batcher_state, dict):
+                raise ValueError("checkpoint has no batcher state to resume")
+            batcher.validate_state_dict(batcher_state)
+        python_rng_state = payload.get("python_rng_state")
+        torch_rng_state = payload.get("torch_rng_state")
+        if not isinstance(torch_rng_state, Tensor) or torch_rng_state.dtype != torch.uint8:
+            raise ValueError("checkpoint CPU RNG state is invalid")
+        if self.device.type == "cuda" and payload.get("cuda_rng_state") is None:
+            raise ValueError("checkpoint has no CUDA RNG state")
+        # All provenance/cursor/RNG preconditions are checked before mutating
+        # the live model, optimizer, scheduler or caller-owned batcher.
         self.model.load_state_dict(payload["model_state"], strict=True)
         self.optimizer.load_state_dict(payload["optimizer_state"])
         self._move_optimizer_state(self.optimizer, self.device)
         self.scheduler.load_state_dict(payload["scheduler_state"])
         self.scaler.load_state_dict(payload.get("scaler_state", {}))
         self.global_step = global_step
-        batcher_state = payload.get("batcher_state")
-        if batcher is not None:
-            if not isinstance(batcher_state, dict):
-                raise ValueError("checkpoint has no batcher state to resume")
-            # Validate the data cursor before changing model or optimizer state.
-            batcher.validate_state_dict(batcher_state)
-        random.setstate(payload["python_rng_state"])
         if batcher is not None:
             batcher.load_state_dict(batcher_state)
-        torch.set_rng_state(payload["torch_rng_state"])
+        random.setstate(python_rng_state)
+        torch.set_rng_state(torch_rng_state)
         cuda_state = payload.get("cuda_rng_state")
         if self.device.type == "cuda":
-            if cuda_state is None:
-                raise ValueError("checkpoint has no CUDA RNG state")
             torch.cuda.set_rng_state_all(cuda_state)
 
 
