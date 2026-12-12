@@ -19,7 +19,7 @@ from .reasoning.sheaf_energy import AnchoredSheafEnergy
 from .reasoning.exact_alu import exact_alu
 from .reasoning.law_discovery import discover_polynomial_rule,verify_rule
 from .workspace.efe_guard import select_safe_action
-from .workspace.sleep_replay import guarded_consolidation
+from .workspace.sleep_replay import guarded_consolidation,ReplayBuffer,ReplayRecord
 from .perception.multimodal import MultimodalPerception
 from .perception.byte_patcher import EntropyWeightedBytePatcher,EntropyBytePatchOutput
 from .workspace.interoception import InteroceptionEngine,InteroceptionOutput
@@ -437,6 +437,24 @@ class SECEOmegaEngine(nn.Module):
     def guarded_sleep_consolidation(model:nn.Module,update,anchor_metric,*,max_degradation:float=0.0):
         """Apply a proposed consolidation update only if the anchor metric is preserved."""
         return guarded_consolidation(model,update,anchor_metric,max_degradation=max_degradation)
+
+    @torch.no_grad()
+    def remember_replay(self,payload:bytes|bytearray,source:str,state:SECEState,*,
+                        timestamp:float,capacity:int=10000)->ReplayRecord:
+        """Append a bounded checksummed episode record to this caller-owned session."""
+        if state.workspace.replay_buffer is None:
+            state.workspace.replay_buffer=ReplayBuffer(capacity)
+        buffer=state.workspace.replay_buffer
+        buffer.add(payload,source,timestamp)
+        record=buffer.records[-1]
+        state.workspace.diagnostics["replay_records"]=len(buffer.records)
+        return record
+
+    @torch.no_grad()
+    def verified_replay_records(self,state:SECEState)->list[ReplayRecord]:
+        """Return only replay records whose content hashes remain valid."""
+        buffer=state.workspace.replay_buffer
+        return [] if buffer is None else buffer.verified_records()
 
     @torch.no_grad()
     def update_social_beliefs(self,state:SECEState,evidence_log_likelihood:dict[str,float],

@@ -34,6 +34,7 @@ class WorkspaceState:
     valence:Optional[Tensor]=None
     attention_keys:Dict[str,Tensor]=field(default_factory=dict)
     attention_values:Dict[str,Tensor]=field(default_factory=dict)
+    replay_buffer:Any=None
     landmark_vault:Any=None
     hawkes_memory:Any=None
     neuromodulators:Dict[str,Tensor]=field(default_factory=dict)
@@ -56,14 +57,14 @@ class WorkspaceState:
             self.fast_weights=None;self.protected_basis=None
         if not keep_episodic:
             self.episodic_records.clear();self.hawkes_events.clear()
-            self.landmark_vault=None;self.hawkes_memory=None
+            self.landmark_vault=None;self.hawkes_memory=None;self.replay_buffer=None
         self.diagnostics.clear()
 
 @dataclass
 class SECEState:
-    FORMAT_VERSION=2
+    FORMAT_VERSION=3
     workspace:WorkspaceState=field(default_factory=WorkspaceState)
-    schema_version:int=2
+    schema_version:int=3
     session_id:Optional[str]=None
 
     def clone(self)->"SECEState":
@@ -77,9 +78,7 @@ class SECEState:
         data={}
         for name in self.workspace.__dataclass_fields__:
             value=getattr(self.workspace,name)
-            if name=="landmark_vault":
-                data[name]=None if value is None else value.state_dict()
-            elif name=="hawkes_memory":
+            if name in ("landmark_vault","hawkes_memory","replay_buffer"):
                 data[name]=None if value is None else value.state_dict()
             else:
                 data[name]=_cpu_copy(value)
@@ -91,28 +90,31 @@ class SECEState:
         if not isinstance(payload,dict):
             raise TypeError("session state must be a dictionary")
         version=payload.get("format_version")
-        if version not in (1,cls.FORMAT_VERSION):
+        if version not in (1,2,cls.FORMAT_VERSION):
             raise ValueError("unsupported SECE session state format")
         schema_version=int(payload.get("schema_version",0))
-        if schema_version not in (1,2):
+        if schema_version not in (1,2,3):
             raise ValueError("invalid SECE schema version")
-        if version==1 and schema_version!=1:
-            raise ValueError("format version 1 requires schema version 1")
-        if version==cls.FORMAT_VERSION and schema_version!=2:
-            raise ValueError("format version 2 requires schema version 2")
+        expected_schema={1:1,2:2,3:3}[version]
+        if schema_version!=expected_schema:
+            raise ValueError(f"format version {version} requires schema version {expected_schema}")
         raw=payload.get("workspace")
         if not isinstance(raw,dict):
             raise TypeError("workspace state must be a dictionary")
         expected=set(WorkspaceState.__dataclass_fields__)
-        legacy_expected=expected-{"attention_keys","attention_values"}
         if version==1:
-            if set(raw)!=legacy_expected:
-                missing=sorted(legacy_expected-set(raw));extra=sorted(set(raw)-legacy_expected)
-                raise ValueError(f"legacy workspace schema mismatch; missing={missing}, extra={extra}")
-            raw={**raw,"attention_keys":{},"attention_values":{}}
-        elif set(raw)!=expected:
-            missing=sorted(expected-set(raw));extra=sorted(set(raw)-expected)
+            legacy_expected=expected-{"attention_keys","attention_values","replay_buffer"}
+        elif version==2:
+            legacy_expected=expected-{"replay_buffer"}
+        else:
+            legacy_expected=expected
+        if set(raw)!=legacy_expected:
+            missing=sorted(legacy_expected-set(raw));extra=sorted(set(raw)-legacy_expected)
             raise ValueError(f"workspace schema mismatch; missing={missing}, extra={extra}")
+        if version==1:
+            raw={**raw,"attention_keys":{},"attention_values":{},"replay_buffer":None}
+        elif version==2:
+            raw={**raw,"replay_buffer":None}
         values={}
         for name,value in raw.items():
             if name=="landmark_vault" and value is not None:
@@ -121,6 +123,9 @@ class SECEState:
             elif name=="hawkes_memory" and value is not None:
                 from .workspace.hawkes_memory import PowerLawHawkesMemory
                 values[name]=PowerLawHawkesMemory.from_state_dict(value)
+            elif name=="replay_buffer" and value is not None:
+                from .workspace.sleep_replay import ReplayBuffer
+                values[name]=ReplayBuffer.from_state_dict(value)
             else:
                 values[name]=_cpu_copy(value)
         step=values.get("step")

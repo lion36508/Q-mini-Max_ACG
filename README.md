@@ -251,3 +251,8 @@ The detachable emergency bridge now uses a 4:1 query-to-key/value head ratio (16
 ### Streaming GQA cache and session migration
 
 The emergency GQA bridge now has an incremental streaming API. The model stores only the compact KV-head cache per bridge layer in `SECEState` (bounded to the last window minus one positions), carries it across chunks, and persists it through atomic session save/resume. Session-state format v2 adds these cache maps and migrates format-v1 checkpoints by initializing empty caches.
+
+
+### Replay memory and sleep rollback
+
+`SECEOmegaEngine.remember_replay(...)` appends bounded, SHA-256-protected experience records to a caller-owned session. `verified_replay_records(...)` returns only valid records. The v3 session checkpoint saves replay data together with GQA caches and landmark/Hawkes memory; v1/v2 session schemas migrate to v3 with an empty replay buffer. Sleep/consolidation updates remain caller-supplied and are committed only when the anchor metric stays within tolerance.

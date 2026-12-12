@@ -27,7 +27,7 @@
 - Evidence-weighted social hypothesis update; user assertion is not treated as proof.
 - Session-local exact landmark storage, SHA-256 verification, elapsed-time decay, top-8 vector recall and byte-embedding context fusion.
 - Session-local power-law event-memory retrieval, analytical OU time jump and bounded episode reset.
-- Versioned SECEState save/resume, atomic local session checkpoints, restricted weights-only deserialization, payload checksum validation and format-v1 migration. The session checkpoint persists only window-bounded KV heads (not expanded query-head copies).
+- Versioned SECEState v3 save/resume, atomic local session checkpoints, restricted weights-only deserialization, payload checksum validation and format-v1/v2 migration. The session owns bounded replay records with SHA-256 validation. The session checkpoint persists only window-bounded KV heads (not expanded query-head copies).
 - JEPA, EFE, ToM, sleep/replay and landmark helpers as composable model-side primitives.
 - Stage-1 trainer: local raw-byte corpus, automatic held-out split or separate validation file, MTP-4 objective, periodic validation, best/latest checkpoints, corpus-hash-checked resume and atomic save.
 - Exact 10M/35M/2.02B ledgers, zero-allocation 2.02B meta shape graph and CLI verifier.
@@ -48,6 +48,7 @@
 - tests/test_sece_reasoning_spine.py: somatic step modulation, integrity write-freeze, exact ALU/law, EFE guard and sleep rollback.
 - tests/test_sece_gqa_bridge.py: 16:4 GQA shapes, parameter-ledger consistency, causal masking and homotopy detach.
 - tests/test_sece_gqa_streaming_cache.py: full-vs-chunked causal GQA equivalence, bounded KV state, session clone/reset and v1 migration.
+- tests/test_sece_sleep_replay_integration.py: bounded replay, checksum rejection, isolation, session save/resume, reset policy and v2 migration.
 - tests/test_sece_session_persistence.py: on-disk round-trip of exact memories and GQA streaming cache.
 - tests/test_sece_gqa_bridge.py: 16:4 GQA shapes, parameter-ledger consistency, causal masking and homotopy detach.
 - tests/test_sece_quantized_linear.py: full-to-hard annealing, partial-group RMS scale, STE gradient and recursive Linear conversion.

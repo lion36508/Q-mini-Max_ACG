@@ -73,6 +73,7 @@ class SECEGQAStreamingCacheTests(unittest.TestCase):
         legacy["schema_version"]=1
         legacy["workspace"].pop("attention_keys")
         legacy["workspace"].pop("attention_values")
+        legacy["workspace"].pop("replay_buffer")
         restored=SECEState.from_state_dict(legacy)
         self.assertEqual(restored.session_id,"legacy")
         self.assertEqual(restored.workspace.attention_keys,{})

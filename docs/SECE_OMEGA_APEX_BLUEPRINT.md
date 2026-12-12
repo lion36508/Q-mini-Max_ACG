@@ -170,3 +170,8 @@ The 10M/35M exact ledger configs are verified by helper factories and tests. Thi
 7. T-MAC/CUDA/XLA kernels are separately implemented and benchmarked before any speed claim.
 8. Flagship auxiliary reserve is fully assigned to concrete tensors and all production shapes are covered by the ledger.
 9. 2.02B real forward/backward and optimizer memory are measured on the target hardware before training claims.
+
+
+### Replay and sleep session contract
+
+Each caller-owned `SECEState` may hold a bounded `ReplayBuffer`. Replay records retain their exact payload bytes, source, timestamp and SHA-256 checksum. The v3 session format serializes the bounded replay buffer and verifies each record on load. Format-v1 and format-v2 sessions migrate with an empty replay buffer. `guarded_sleep_consolidation` snapshots model state and restores it if the supplied anchor metric regresses beyond tolerance; the caller still supplies the update and evaluation functions.
