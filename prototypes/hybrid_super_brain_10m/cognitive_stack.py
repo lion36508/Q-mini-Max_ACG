@@ -392,7 +392,7 @@ class FunctionalCognition(nn.Module):
             ):
                 raise ValueError("outcome feedback tensors must be finite and share the model device")
 
-        social_context = hidden.mean(dim=1)
+        social_context = hidden[:, -1]
         actor_beliefs, actor_active, social_prediction_loss = self._update_social(
             state, social_observations, social_actor_mask, social_context
         )
