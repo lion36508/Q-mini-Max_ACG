@@ -684,22 +684,21 @@ class BoundedEpisodicIndex:
     def retrieve(
         self, query: Tensor, top_k: int = 4
     ) -> list[tuple[EpisodicRecord, float]]:
-        if not 1 <= top_k <= max(1, len(self._records)):
-            if not self._records and top_k >= 1:
-                return []
-            raise ValueError("top_k must be within the available record count")
-        query = query.detach().to(device="cpu", dtype=torch.float32).reshape(-1)
-        if not torch.isfinite(query).all() or torch.linalg.vector_norm(query) <= 0:
-            raise ValueError("query must be finite and non-zero")
+        if not isinstance(top_k, int) or top_k < 1:
+            raise ValueError("top_k must be a positive integer")
         records = list(self._records.values())
         if not records:
             return []
+        top_k = min(top_k, len(records))
+        query = query.detach().to(device="cpu", dtype=torch.float32).reshape(-1)
+        if not torch.isfinite(query).all() or torch.linalg.vector_norm(query) <= 0:
+            raise ValueError("query must be finite and non-zero")
         if query.numel() != len(records[0].embedding):
             raise ValueError("query embedding dimension mismatch")
         matrix = torch.tensor([r.embedding for r in records], dtype=torch.float32)
         query = F.normalize(query, dim=0)
         scores = matrix @ query
-        values, indices = torch.topk(scores, k=min(top_k, len(records)))
+        values, indices = torch.topk(scores, k=top_k)
         return [(records[int(i)], float(v)) for v, i in zip(values, indices)]
 
     def retrieve_context(
