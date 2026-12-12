@@ -637,7 +637,10 @@ class PLCAOmegaBrain:
         encoded = np.tanh(self.encoder @ residual).astype(np.float32)
         fast_recall = self.fast_memory.read(encoded)
         episodic_recall, episodic_match = self.episodic.retrieve(encoded)
-        target = (0.55 * encoded + 0.25 * fast_recall + 0.20 * episodic_recall).astype(np.float32)
+        sensory_weight = 0.45 + 0.30 * self.chemistry.state.acetylcholine
+        memory_weight = 1.0 - sensory_weight
+        target = (sensory_weight * encoded + memory_weight *
+                  (0.55 * fast_recall + 0.45 * episodic_recall)).astype(np.float32)
 
         if actor_id is not None and actor_signal is not None:
             actor_encoded = np.tanh(self.encoder @ _finite_vector("actor_signal", actor_signal, self.d_in))
@@ -702,8 +705,16 @@ class PLCAOmegaBrain:
     def learn_equilibrium(self, target: np.ndarray, *, beta: float = 0.05,
                           learning_rate: float = 0.05) -> dict:
         result = self.ep.learn(self.z, target, beta=beta, learning_rate=learning_rate)
+        reward_prediction_error = result["loss_before"] - result["loss_after"]
+        self.chemistry.update(reward_prediction_error=reward_prediction_error,
+                              surprise=self.homeostasis.surprise,
+                              novelty=self.curiosity.boredom,
+                              conflict=self.homeostasis.conflict,
+                              available_budget=self.homeostasis.energy)
         key = self.z.copy()
-        self.fast_memory.write(key, key, write_strength=0.1, decay=0.0)
+        self.fast_memory.write(key, key,
+                               write_strength=0.1 + 0.2 * self.chemistry.state.dopamine,
+                               decay=0.0)
         return result
 
     def scheduler_tick(
