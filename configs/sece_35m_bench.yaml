@@ -1,15 +1,21 @@
-# Matched-size benchmark candidate. Exact count must be measured from config.
+# Matched-size benchmark candidate; ledger checked by sece.apex.benchmark_35m_config().
 model:
   name: SECE-Omega-35M-Benchmark
   vocab_size: 256
-  d_model: 256
-  layers: 8
+  d_model: 512
+  layers: 12
+  macroblock_ratio: "3:1"
+  cognitive_fusion_layers_1_based: [4, 8, 12]
   modes: 4
   attractor_banks: 8
-  attractors_per_bank: 128
+  attractors_per_bank: 16
+  attractors_per_layer: 128
   top_k_banks: 2
-  emergency_layers: [2, 4, 6, 8]
+  emergency_attention_layers_1_based: [6, 12]
+budget:
+  auxiliary_parameters: 9309888
+  target_parameters: 35000000
 baseline:
   config: configs/transformer_35m_opp.yaml
-  matching: parameter_count_tokens_optimizer_and_compute
+  matching: parameter_count_data_tokens_optimizer_compute_and_decode_budget
 status: benchmark_design_not_trained

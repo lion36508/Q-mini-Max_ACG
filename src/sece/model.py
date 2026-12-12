@@ -1,7 +1,9 @@
-"""Small-width integrated SECE-Ω reference engine.
+"""Integrated small-width SECE-Ω research engine.
 
-The engine exercises interfaces and learning paths; its default configuration
-is deliberately small and is NOT the 2.02B production target.
+This executable engine is the engineering reference, not the 2.02B flagship
+parameter graph. It supports byte/glyph/acoustic-feature/AST inputs, persistent
+caller-owned session state, bounded reasoning, self/interoception monitors and
+a somatic feedback bus. External worlds and actuators are intentionally absent.
 """
 from __future__ import annotations
 from dataclasses import dataclass
@@ -13,6 +15,11 @@ from .core.wave_field import WaveState
 from .core.plasticity import ChunkedOrthogonalPlasticity
 from .reasoning.hamiltonian import RoutedHamiltonianAttractors
 from .reasoning.sheaf_energy import AnchoredSheafEnergy
+from .perception.multimodal import MultimodalPerception
+from .workspace.interoception import InteroceptionEngine,InteroceptionOutput
+from .workspace.self_model import RecursiveSelfModel,SelfModelOutput
+from .workspace.somatic_bus import SomaticNeuromodulatoryBus,SomaticControl
+from .workspace.anw import AutonomousNeuralWorkspace,ANWOutput
 
 @dataclass
 class SECEOutput:
@@ -23,38 +30,71 @@ class SECEOutput:
     sheaf_energy:Tensor
     thought_energy:Tensor
     selected_banks:Tensor
+    interoception:InteroceptionOutput
+    self_model:SelfModelOutput
+    somatic:SomaticControl
+    anw:ANWOutput
 
 class SECEOmegaEngine(nn.Module):
+    """Small-width unified model with explicit, isolated session state."""
     def __init__(self,vocab_size:int=256,d_model:int=128,layers:int=4,*,modes:int=4,
                  attractor_banks:int=8,attractors_per_bank:int=16,top_k_banks:int=2,
-                 emergency_layers:tuple[int,...]=(6,12,18,24)):
+                 emergency_layers:tuple[int,...]=(6,12,18,24),acoustic_features:int=80,
+                 enable_glyph:bool=True,enable_acoustic:bool=True,enable_ast:bool=True,
+                 somatic_neutral:bool=True):
         super().__init__()
         if vocab_size!=256 or d_model<=0 or d_model%8 or layers<=0:
             raise ValueError("byte model requires vocab_size=256, positive layers and d_model multiple of 8")
+        # The executable reference is intentionally capped. Use
+        # SECEApexShapeGraph(device="meta") for the 2B shape ledger; never
+        # accidentally allocate flagship attractor tensors on a T4/CPU.
+        dense_budget=5*layers*d_model*d_model
+        attractor_budget=layers*attractor_banks*attractors_per_bank*d_model
+        if dense_budget>20_000_000 or attractor_budget>10_000_000:
+            raise ValueError("requested dimensions exceed the small-engine safety cap; use SECEApexShapeGraph for flagship shape validation")
         self.vocab_size,self.d_model,self.layers=vocab_size,d_model,layers
+        self.somatic_neutral=bool(somatic_neutral)
         self.byte_embedding=nn.Embedding(vocab_size,d_model)
+        self.perception=MultimodalPerception(d_model,acoustic_features,
+                                             enable_glyph=enable_glyph,
+                                             enable_acoustic=enable_acoustic,
+                                             enable_ast=enable_ast)
         self.blocks=nn.ModuleList([
-            SECEBlock(d_model,modes=modes,use_emergency_attention=(i+1 in emergency_layers))
+            SECEBlock(d_model,modes=modes,use_emergency_attention=(i+1 in emergency_layers),
+                      use_cognitive_fusion=((i+1)%4==0))
             for i in range(layers)
         ])
         self.fast_memory=ChunkedOrthogonalPlasticity(d_model,d_model)
         self.memory_gate=nn.Parameter(torch.tensor(0.0))
-        self.attractors=RoutedHamiltonianAttractors(d_model,attractor_banks,attractors_per_bank,top_k_banks)
-        self.thought_projection=nn.Linear(d_model,d_model)
+        # Each fast layer owns its routed attractor bank; cognitive fusion is
+        # placed exactly at L4, L8, ... for the 3:1 macro-block schedule.
+        self.attractors=nn.ModuleList([
+            RoutedHamiltonianAttractors(d_model,attractor_banks,attractors_per_bank,top_k_banks)
+            for _ in range(layers)
+        ])
+        self.thought_projection=nn.ModuleList([nn.Linear(d_model,d_model) for _ in range(layers)])
         self.norm=nn.LayerNorm(d_model)
         self.output=nn.Linear(d_model,vocab_size)
         self.mtp_heads=nn.ModuleList([nn.Linear(d_model,vocab_size) for _ in range(4)])
-        if layers>1:
-            src=torch.arange(layers-1,dtype=torch.long); dst=src+1
-        else:
-            src=torch.empty(0,dtype=torch.long); dst=torch.empty(0,dtype=torch.long)
-        maps=torch.eye(d_model).repeat(src.numel(),1,1)
-        self.sheaf_verifier=AnchoredSheafEnergy(src,dst,maps,maps)
+        self.workspace_gate=nn.Parameter(torch.tensor(0.1))
+        self.schema_gate=nn.Parameter(torch.tensor(0.0))
+        self.interoception_engine=InteroceptionEngine()
+        self.self_model_engine=RecursiveSelfModel(d_model)
+        self.somatic_bus=SomaticNeuromodulatoryBus()
+        self.anw=AutonomousNeuralWorkspace(d_model,specialists=4)
 
     def parameter_count(self)->int:
         return sum(p.numel() for p in self.parameters())
 
-    def forward(self,byte_ids:Tensor,state:SECEState|None=None,*,streaming:bool=False,think_steps:int=3)->SECEOutput:
+    def set_somatic_mode(self,enabled:bool)->None:
+        """Enable dynamic control proxies after a stable Stage-1 training phase."""
+        self.somatic_neutral=not bool(enabled)
+
+    def forward(self,byte_ids:Tensor,state:SECEState|None=None,*,streaming:bool=False,
+                think_steps:int|None=None,glyph_pixels:Tensor|None=None,
+                acoustic_features:Tensor|None=None,ast_node_types:Tensor|None=None,
+                ast_edge_index:Tensor|None=None,ast_label_byte_ids:Tensor|None=None,
+                risk_input:Tensor|None=None,correctness_target:Tensor|None=None)->SECEOutput:
         if byte_ids.ndim!=2 or byte_ids.shape[1]==0:
             raise ValueError("byte_ids must have non-empty shape [batch,time]")
         if byte_ids.dtype not in (torch.uint8,torch.int8,torch.int16,torch.int32,torch.int64):
@@ -62,10 +102,22 @@ class SECEOmegaEngine(nn.Module):
         if bool(((byte_ids<0)|(byte_ids>255)).any()):
             raise ValueError("byte_ids must be in [0,255]")
         state=state or SECEState()
-        x=self.byte_embedding(byte_ids.long())
+        previous_self=state.workspace.self_state
+        previous_anw=state.workspace.anw_workspace
+        previous_free=state.workspace.free_energy
+
+        base=self.byte_embedding(byte_ids.long())
+        x=self.perception(base,glyph_pixels=glyph_pixels,acoustic_features=acoustic_features,
+                          ast_node_types=ast_node_types,ast_edge_index=ast_edge_index,
+                          ast_label_byte_ids=ast_label_byte_ids)
+        session_weight=state.workspace.fast_weights
+        if session_weight is None:
+            session_weight=torch.zeros(self.d_model,self.d_model,device=x.device,dtype=torch.float32)
+        if tuple(session_weight.shape)!=(self.d_model,self.d_model):
+            raise ValueError("session fast-weight matrix has incompatible shape")
+        session_weight=session_weight.to(device=x.device,dtype=torch.float32)
         pooled_layers=[]
         next_reals=[];next_imags=[]
-        thought=None
         old_real,old_imag=state.workspace.wave_real,state.workspace.wave_imag
         for i,block in enumerate(self.blocks):
             previous=None
@@ -75,64 +127,115 @@ class SECEOmegaEngine(nn.Module):
                 previous=WaveState(old_real[:,i],old_imag[:,i])
             if streaming and block.emergency_attention is not None and block.emergency_attention.enabled and float(block.emergency_attention.gate.detach())!=0.0:
                 raise RuntimeError("streaming with emergency attention needs a persisted KV cache; disable/detach the bridge for this path")
-            x,next_state=block(x,previous,streaming=streaming)
-            pooled_layers.append(x.mean(dim=1))
+            x,next_state=block(x,previous,streaming=streaming,fast_weight=session_weight)
             if streaming:
                 next_reals.append(next_state.real);next_imags.append(next_state.imag)
-            # Three recurrent/sensory blocks are followed by one bounded
-            # cognitive attractor update (3:1 macro-block rhythm).
-            if (i+1)%3==0:
-                thought=self.attractors(x.mean(dim=1),steps=think_steps)
-                x=self.norm(x+self.thought_projection(thought.state).unsqueeze(1))
+            if not block.use_cognitive_fusion:
+                old_steps=state.workspace.neuromodulators.get("think_steps")
+                if think_steps is not None:
+                    steps=int(think_steps)
+                elif old_steps is not None:
+                    steps=max(1,min(8,int(old_steps.float().mean().item())))
+                else:
+                    steps=3
+                thought=self.attractors[i](x.mean(dim=1),steps=steps)
+                x=self.norm(x+self.thought_projection[i](thought.state).unsqueeze(1))
+            pooled_layers.append(x.mean(dim=1))
         if streaming:
             state.workspace.wave_real=torch.stack(next_reals,dim=1)
             state.workspace.wave_imag=torch.stack(next_imags,dim=1)
         else:
             state.workspace.wave_real=None;state.workspace.wave_imag=None
-        session_weight=state.workspace.fast_weights
-        if session_weight is None:
-            session_weight=torch.zeros(self.d_model,self.d_model,device=x.device,dtype=torch.float32)
-        if tuple(session_weight.shape)!=(self.d_model,self.d_model):
-            raise ValueError("session fast-weight matrix has incompatible shape")
-        session_weight=session_weight.to(device=x.device,dtype=torch.float32)
+
         memory=self.fast_memory(x.reshape(-1,self.d_model),session_weight).reshape_as(x)
         state.workspace.fast_weights=session_weight.detach()
         x=x+torch.tanh(self.memory_gate)*memory
-        # Short dev models with fewer than three blocks still receive one
-        # cognitive update. A trailing partial macro-block is closed here.
-        if thought is None or self.layers%3:
-            thought=self.attractors(x.mean(dim=1),steps=think_steps)
-            x=self.norm(x+self.thought_projection(thought.state).unsqueeze(1))
+
+        preliminary=self.output(self.norm(x))
+        probs=torch.softmax(preliminary.float(),dim=-1)
+        entropy=-(probs*probs.clamp_min(1e-9).log()).sum(-1).mean(-1)
+        summary=x.mean(dim=1)
+        if previous_self is None:
+            prediction_error=torch.zeros(summary.shape[0],device=x.device,dtype=summary.dtype)
+        else:
+            prediction_error=(summary-previous_self.to(summary)).square().mean(-1).sqrt()
+        risk=torch.zeros_like(prediction_error) if risk_input is None else risk_input.to(prediction_error).reshape_as(prediction_error).clamp_min(0)
+
+        sections=torch.stack(pooled_layers,dim=1)
+        src=torch.arange(max(0,self.layers-1),device=sections.device)
+        dst=src+1
+        identity=torch.eye(self.d_model,device=sections.device,dtype=sections.dtype).repeat(src.numel(),1,1)
+        verifier=AnchoredSheafEnergy(src,dst,identity,identity)
+        sheaf=verifier(sections)
+        integrity=sheaf.energy
+        intero=self.interoception_engine(prediction_error,integrity,risk,previous_free)
+        curiosity=torch.tanh(entropy/(torch.tensor(float(self.vocab_size),device=x.device).log()))
+        somatic=self.somatic_bus(intero.valence,curiosity,intero.fear_proxy,integrity,
+                                 neutral=self.somatic_neutral)
+        self_output=self.self_model_engine(summary,previous_self,prediction_error,integrity,
+                                           intero.valence,risk,entropy,correctness_target)
+        proposals=torch.stack((summary,memory.mean(dim=1),thought.state,self_output.state),dim=1)
+        anw=self.anw(proposals,previous_anw,self_output.uncertainty,risk,intero.free_energy)
+        x=x+torch.tanh(self.workspace_gate)*anw.workspace[:,None,:]
+        schema=self_output.attention_schema
+        x=x+torch.tanh(self.schema_gate)*schema[:,None,:]*x
         hidden=self.norm(x)
         logits=self.output(hidden)
         mtp=tuple(head(hidden) for head in self.mtp_heads)
-        sections=torch.stack(pooled_layers,dim=1)
-        identity=torch.eye(self.d_model,device=sections.device,dtype=sections.dtype).repeat(max(0,self.layers-1),1,1)
-        verifier=AnchoredSheafEnergy(torch.arange(max(0,self.layers-1),device=sections.device),
-                                     torch.arange(1,self.layers,device=sections.device),identity,identity)
-        sheaf=verifier(sections)
-        state.workspace.self_state=thought.state.detach()
+
+        state.workspace.self_state=self_output.state.detach()
+        state.workspace.anw_workspace=anw.workspace.detach()
+        state.workspace.attention_schema=schema.detach()
+        state.workspace.free_energy=intero.free_energy.detach()
+        state.workspace.homeostasis=intero.valence.detach()
+        state.workspace.neuromodulators={
+            "dopamine":somatic.dopamine.detach(),
+            "norepinephrine":somatic.norepinephrine.detach(),
+            "serotonin":somatic.serotonin.detach(),
+            "cortisol":somatic.cortisol.detach(),
+            "plasticity_gain":somatic.plasticity_gain.detach(),
+            "friction":somatic.friction.detach(),
+            "think_steps":somatic.think_steps.detach(),
+            "salience_threshold":somatic.salience_threshold.detach(),
+            "freeze_writes":somatic.freeze_writes.detach(),
+        }
         state.workspace.step+=1
         state.workspace.diagnostics.update({
             "parameter_count":self.parameter_count(),
             "thought_steps":thought.steps_used.detach(),
             "sheaf_consistent":sheaf.consistent.detach(),
+            "anw_continue_probability":anw.continue_probability.detach(),
+            "anw_answer_probability":anw.answer_probability.detach(),
+            "anw_abstain_probability":anw.abstain_probability.detach(),
+            "confidence":self_output.confidence.detach(),
         })
-        return SECEOutput(logits,mtp,hidden,state,sheaf.energy,thought.energy,thought.selected_banks)
+        return SECEOutput(logits,mtp,hidden,state,sheaf.energy,thought.energy,
+                          thought.selected_banks,intero,self_output,somatic,anw)
 
     @torch.no_grad()
     def learn_associations(self,keys:Tensor,values:Tensor,state:SECEState):
-        """Update only this caller-owned session fast memory."""
+        """Update only this session's fast weights; honor Cortisol write freeze."""
         current=state.workspace.fast_weights
         if current is None:
             current=torch.zeros(self.d_model,self.d_model,device=keys.device,dtype=torch.float32)
-        report,updated=self.fast_memory.functional_update(keys,values,current)
+        freeze=state.workspace.neuromodulators.get("freeze_writes")
+        if freeze is not None and bool(freeze.any()):
+            raise RuntimeError("session plasticity writes are frozen by the integrity shield")
+        gain=state.workspace.neuromodulators.get("plasticity_gain")
+        lr=self.fast_memory.learning_rate if gain is None else float(gain.float().mean().item())
+        report,updated=self.fast_memory.functional_update(
+            keys,values,current,protected_basis=state.workspace.protected_basis,learning_rate=lr)
         state.workspace.fast_weights=updated
         return report
 
     @torch.no_grad()
-    def set_protected_core(self,basis:Tensor):
-        self.fast_memory.set_protected_basis(basis)
+    def set_protected_core(self,basis:Tensor,state:SECEState|None=None):
+        """Set an orthonormal protected basis globally or for one session."""
+        q,_=torch.linalg.qr(basis.float(),mode="reduced")
+        if state is None:
+            self.fast_memory.set_protected_basis(q)
+        else:
+            state.workspace.protected_basis=q.detach().clone()
 
     @torch.no_grad()
     def detach_emergency_attention(self):

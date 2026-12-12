@@ -1,18 +1,24 @@
-# Executable small-width engineering profile; not a final size claim.
+# Small debug architecture; exact ledger checked by sece.apex.dev_10m_config().
 model:
-  name: SECE-Omega-Core-Dev
+  name: SECE-Omega-Dev-10M
   vocab_size: 256
-  d_model: 128
-  layers: 4
+  d_model: 416
+  layers: 6
+  macroblock_ratio: "3:1"
+  cognitive_fusion_layers_1_based: [4]
   modes: 4
   attractor_banks: 8
-  attractors_per_bank: 16
+  attractors_per_bank: 8
+  attractors_per_layer: 64
   top_k_banks: 2
-  emergency_layers: []
+  emergency_attention_layers_1_based: [6]
+budget:
+  auxiliary_parameters: 1620096
+  target_parameters: 10000000
 training:
+  stage1_somatic_mode: neutral
   objective: byte_next_token_plus_mtp4
   max_sequence_length: 2048
   optimizer: adamw
-  learning_rate: 0.0003
   precision: bf16
-status: dev_reference_only
+status: executable_small_width_target_requires_training

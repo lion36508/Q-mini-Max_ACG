@@ -187,3 +187,17 @@ python -m unittest discover -s tests -p 'test_sece_apex.py' -v
 ```
 
 Training entry point: `scripts/train_sece_byte.py` (requires a locally supplied, licensed corpus). Smoke benchmark: `benchmarks/sece_apex_smoke.py`. GPU/TPU kernel speed, energy, and trained task quality remain unverified.
+
+
+## SECE-Ω Apex model completion (current development)
+
+The model-only implementation is being expanded in `src/sece/`:
+- 3:1 fast/cognitive macro-block schedule and chunked 64-step wave GEMM training path.
+- Byte, 16×16 glyph, aligned acoustic-feature and typed-AST encoders.
+- Caller-owned session memory, recursive self-model, functional interoception, somatic integrity controls and ANW.
+- Stage-1 byte+MTP-4 and Stage-2 objective composition.
+- Exact 10M/35M/2.02B budget helpers and a zero-allocation 2.02B meta shape graph.
+
+See [master blueprint](docs/SECE_OMEGA_APEX_BLUEPRINT.md), [implementation status](docs/SECE_OMEGA_APEX_IMPLEMENTATION_STATUS.md), and [math contracts](docs/SECE_OMEGA_APEX_MATH.md).
+
+The executable `SECEOmegaEngine` is a small-width reference. `SECEApexShapeGraph` verifies flagship parameter shapes only; it is not a production forward graph or trained model. The external code/physics/adversarial/lifetime environments remain deferred.
