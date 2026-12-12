@@ -155,6 +155,20 @@ class EquilibriumPropagationTests(unittest.TestCase):
         result = model.learn(np.array([1.0, -1.0]), np.array([0.5]), beta=1e-3, learning_rate=1e-4)
         self.assertAlmostEqual(result["gradient_scale"], 1.0, delta=0.002)
 
+    def test_ep_weight_delta_matches_quadratic_analytic_gradient(self):
+        model = EquilibriumPropagationLinear(3, 2, seed=8)
+        x = np.array([0.3, -0.2, 0.7], dtype=np.float64)
+        target = np.array([0.6, -0.4], dtype=np.float64)
+        before_w = model.weights.copy()
+        before_b = model.bias.copy()
+        beta, learning_rate = 0.03, 0.07
+        free = before_w @ x + before_b
+        expected_grad_w = np.outer(free - target, x) / (1.0 + beta)
+        expected_grad_b = (free - target) / (1.0 + beta)
+        model.learn(x, target, beta=beta, learning_rate=learning_rate)
+        np.testing.assert_allclose(model.weights, before_w - learning_rate * expected_grad_w, atol=1e-12)
+        np.testing.assert_allclose(model.bias, before_b - learning_rate * expected_grad_b, atol=1e-12)
+
 
 class IntegratedBrainTests(unittest.TestCase):
     def test_veto_is_default_when_external_evidence_is_absent(self):
