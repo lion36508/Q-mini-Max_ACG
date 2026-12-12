@@ -141,3 +141,10 @@ Q-mini Max will use the brain as an inspiration, not a limit or a literal bluepr
 - [Performance and energy architecture](docs/PERFORMANCE_AND_ENERGY_ARCHITECTURE.md): specifies fast and adaptive execution regimes, hardware-specific optimization and a mandatory latency/throughput/energy scoreboard.
 
 The intent is to preserve useful biological ideas—recurrent processing, distributed specialization, prediction, memory and plasticity—while using digital advantages such as exact arithmetic, explicit large external storage, high-throughput parallel compute and reproducible resets. We will optimize measurable bottlenecks instead of assuming the brain has a simple unused intelligence reserve that only needs more energy.
+
+
+## Hybrid Super-Brain 10M engineering prototype
+
+A first runnable **10.14M-parameter test-bed** is available under [`prototypes/hybrid_super_brain_10m/`](prototypes/hybrid_super_brain_10m/README.md). It explores causal GQA/SDPA, exact SQLite-backed episodic key-value storage, a rational information-value gate, bounded 1–4-step latent refinement, exact arithmetic and optional five-symbol fake quantization.
+
+The prototype includes unit tests, a CPU smoke test, a latency benchmark and a [Google Colab notebook](prototypes/hybrid_super_brain_10m/colab/Hybrid-Super-Brain-10M-Smoke-Test.ipynb). It is an **untrained engineering test-bed**, not the main model and not a consciousness claim. The project’s first full model target remains the single integrated EVO-Core 50M. See the prototype README for limitations and reproducible commands.
