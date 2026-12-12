@@ -1,0 +1,24 @@
+# Architecture proposal only. Do not instantiate on ordinary Colab memory.
+model:
+  name: SECE-Omega-Apex
+  target_parameters: 2019977312
+  d_model: 2048
+  layers: 24
+  macroblock_ratio: "3:1"
+  attractor_banks: 8
+  attractors_per_layer: 24576
+  top_k_banks: 2
+  emergency_attention_layers_1_based: [6, 12, 18, 24]
+quantization:
+  codebook: [-1.5, -0.5, 0.0, 0.5, 1.5]
+  group_size: 64
+  archive: SE5B-v1
+  symbols_per_block: 11
+  bits_per_block: 26
+claim_boundary:
+  packed_symbols_only: true
+  scales_metadata_included_in_estimate: false
+  custom_integer_gpu_kernel_verified: false
+  full_parameter_graph_instantiated: false
+  training_complete: false
+status: research_target_not_release

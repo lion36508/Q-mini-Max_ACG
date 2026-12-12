@@ -1,0 +1,18 @@
+# Executable small-width engineering profile; not a final size claim.
+model:
+  name: SECE-Omega-Core-Dev
+  vocab_size: 256
+  d_model: 128
+  layers: 4
+  modes: 4
+  attractor_banks: 8
+  attractors_per_bank: 16
+  top_k_banks: 2
+  emergency_layers: []
+training:
+  objective: byte_next_token_plus_mtp4
+  max_sequence_length: 2048
+  optimizer: adamw
+  learning_rate: 0.0003
+  precision: bf16
+status: dev_reference_only

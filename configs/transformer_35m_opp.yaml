@@ -1,0 +1,14 @@
+# Opponent baseline specification. Train with matched tokenizer/data/tokens/optimizer.
+model:
+  name: Transformer-35M-Opponent
+  target_parameters: 35000000
+  architecture: decoder_only_transformer
+  attention: causal
+  tokenizer: raw_byte_256
+training_match:
+  dataset_manifest: required
+  token_budget: required
+  optimizer_and_schedule: required
+  seed_set: required
+  inference_compute_budget: required
+status: baseline_spec_not_trained
