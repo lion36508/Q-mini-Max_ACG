@@ -4,8 +4,12 @@ An untrained engineering test-bed: causal GQA/SDPA, bounded latent refinement,
 and explicit state. Exact memory and arithmetic are separate modules.
 """
 from __future__ import annotations
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+import hashlib
+import json
 import math
+import os
+from pathlib import Path
 from typing import Any, Optional, Sequence
 
 import torch
@@ -218,6 +222,215 @@ class AdaptiveRefinement(nn.Module):
         return x, depth_logits
 
 
+def _hybrid_config_fingerprint(config: HybridConfig) -> str:
+    payload = json.dumps(asdict(config), sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+@dataclass
+class HybridInferenceState:
+    """Versioned, caller-owned GQA + ANW continuation state for one session."""
+
+    past_key_values: Optional[tuple[tuple[Tensor, Tensor], ...]]
+    anw_state: Optional[ANWSessionState]
+    consumed_tokens: int
+    config_sha256: str
+
+    SCHEMA_VERSION = 1
+
+    def clone(self) -> "HybridInferenceState":
+        return HybridInferenceState(
+            None if self.past_key_values is None else tuple(
+                (key.detach().clone(), value.detach().clone())
+                for key, value in self.past_key_values
+            ),
+            None if self.anw_state is None else self.anw_state.clone(),
+            int(self.consumed_tokens),
+            self.config_sha256,
+        )
+
+    def validate(self, config: HybridConfig) -> None:
+        config.validate()
+        if self.config_sha256 != _hybrid_config_fingerprint(config):
+            raise ValueError("inference state model configuration fingerprint mismatch")
+        if (
+            not isinstance(self.consumed_tokens, int)
+            or isinstance(self.consumed_tokens, bool)
+            or not 0 <= self.consumed_tokens <= config.max_seq_len
+        ):
+            raise ValueError("inference state consumed_tokens is invalid")
+        cache = self.past_key_values
+        batch_size: Optional[int] = None
+        if cache is not None:
+            if len(cache) != config.n_layers:
+                raise ValueError("GQA cache layer count does not match model configuration")
+            head_dim = config.d_model // config.n_heads
+            for layer_index, pair in enumerate(cache):
+                if not isinstance(pair, (tuple, list)) or len(pair) != 2:
+                    raise ValueError(f"GQA cache layer {layer_index} is malformed")
+                key, value = pair
+                if not isinstance(key, Tensor) or not isinstance(value, Tensor):
+                    raise ValueError(f"GQA cache layer {layer_index} must contain tensors")
+                if (
+                    key.ndim != 4 or value.shape != key.shape
+                    or key.shape[1] != config.n_kv_heads
+                    or key.shape[2] != self.consumed_tokens
+                    or key.shape[3] != head_dim
+                ):
+                    raise ValueError(f"GQA cache layer {layer_index} shape is incompatible")
+                if key.shape[0] <= 0 or key.device != value.device or key.dtype != value.dtype:
+                    raise ValueError(f"GQA cache layer {layer_index} batch/device/dtype is invalid")
+                if batch_size is None:
+                    batch_size = key.shape[0]
+                elif batch_size != key.shape[0]:
+                    raise ValueError("GQA cache batch size differs between layers")
+                if not torch.isfinite(key).all() or not torch.isfinite(value).all():
+                    raise ValueError("GQA cache contains non-finite values")
+        elif self.consumed_tokens:
+            raise ValueError("inference state has consumed tokens but no GQA cache")
+
+        state = self.anw_state
+        if not config.enable_anw:
+            if state is not None:
+                raise ValueError("ANW state provided for a model with ANW disabled")
+            return
+        if state is None:
+            if self.consumed_tokens:
+                raise ValueError("ANW-enabled inference state is missing its workspace state")
+            return
+        if state.workspace.ndim != 3 or state.workspace.shape[1:] != (
+            config.anw_workspace_slots, config.d_model
+        ):
+            raise ValueError("ANW workspace shape is incompatible with model configuration")
+        if state.self_state.shape != (state.workspace.shape[0], config.d_model):
+            raise ValueError("ANW self-state shape is incompatible with workspace")
+        if batch_size is not None and state.workspace.shape[0] != batch_size:
+            raise ValueError("GQA and ANW cache batch sizes do not match")
+        if (
+            not isinstance(state.tick_count, int) or isinstance(state.tick_count, bool)
+            or state.tick_count < self.consumed_tokens
+        ):
+            raise ValueError("ANW tick_count is invalid or behind consumed token count")
+        if not torch.isfinite(state.workspace).all() or not torch.isfinite(state.self_state).all():
+            raise ValueError("ANW state contains non-finite values")
+        key_cache, value_cache = state.attention_key_cache, state.attention_value_cache
+        if (key_cache is None) != (value_cache is None):
+            raise ValueError("ANW attention key/value cache must be present together")
+        if key_cache is not None:
+            expected = (
+                state.workspace.shape[0], config.n_heads,
+                min(max(0, self.consumed_tokens), max(0, config.anw_local_window - 1)),
+                config.d_model // config.n_heads,
+            )
+            if (
+                key_cache.shape != expected or value_cache.shape != expected
+                or not torch.isfinite(key_cache).all()
+                or not torch.isfinite(value_cache).all()
+            ):
+                raise ValueError("ANW rolling attention cache is incompatible or non-finite")
+
+    def save(self, path: str | Path, *, config: HybridConfig) -> None:
+        self.validate(config)
+        destination = Path(path).expanduser()
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        temporary = destination.with_name(destination.name + ".tmp")
+        anw_payload = None
+        if self.anw_state is not None:
+            anw_payload = {
+                "workspace": self.anw_state.workspace.detach().cpu(),
+                "self_state": self.anw_state.self_state.detach().cpu(),
+                "tick_count": self.anw_state.tick_count,
+                "attention_key_cache": (
+                    None if self.anw_state.attention_key_cache is None
+                    else self.anw_state.attention_key_cache.detach().cpu()
+                ),
+                "attention_value_cache": (
+                    None if self.anw_state.attention_value_cache is None
+                    else self.anw_state.attention_value_cache.detach().cpu()
+                ),
+            }
+        payload = {
+            "schema_version": self.SCHEMA_VERSION,
+            "config_sha256": self.config_sha256,
+            "consumed_tokens": self.consumed_tokens,
+            "past_key_values": None if self.past_key_values is None else [
+                (key.detach().cpu(), value.detach().cpu())
+                for key, value in self.past_key_values
+            ],
+            "anw_state": anw_payload,
+        }
+        try:
+            torch.save(payload, temporary)
+            with temporary.open("rb") as handle:
+                os.fsync(handle.fileno())
+            os.replace(temporary, destination)
+            try:
+                directory_fd = os.open(destination.parent, os.O_DIRECTORY)
+                try:
+                    os.fsync(directory_fd)
+                finally:
+                    os.close(directory_fd)
+            except (AttributeError, OSError):
+                pass
+        finally:
+            if temporary.exists():
+                temporary.unlink()
+
+    @classmethod
+    def load(
+        cls,
+        path: str | Path,
+        *,
+        config: HybridConfig,
+        map_location: str | torch.device = "cpu",
+    ) -> "HybridInferenceState":
+        config.validate()
+        payload = torch.load(path, map_location=map_location, weights_only=True)
+        if not isinstance(payload, dict) or payload.get("schema_version") != cls.SCHEMA_VERSION:
+            raise ValueError("unsupported or malformed hybrid inference-state bundle")
+        if payload.get("config_sha256") != _hybrid_config_fingerprint(config):
+            raise ValueError("inference state model configuration fingerprint mismatch")
+        raw_cache = payload.get("past_key_values")
+        if raw_cache is not None and not isinstance(raw_cache, (tuple, list)):
+            raise ValueError("GQA inference cache must be a sequence of key/value pairs")
+        cache = None if raw_cache is None else tuple(
+            (pair[0], pair[1]) for pair in raw_cache
+            if isinstance(pair, (tuple, list)) and len(pair) == 2
+        )
+        if raw_cache is not None and len(cache) != len(raw_cache):
+            raise ValueError("GQA cache bundle contains a malformed layer")
+        raw_anw = payload.get("anw_state")
+        anw_state = None
+        if raw_anw is not None:
+            if not isinstance(raw_anw, dict):
+                raise ValueError("ANW inference-state bundle is malformed")
+            workspace = raw_anw.get("workspace")
+            self_state = raw_anw.get("self_state")
+            ticks = raw_anw.get("tick_count")
+            if not isinstance(workspace, Tensor) or not isinstance(self_state, Tensor):
+                raise ValueError("ANW inference state is missing tensors")
+            if not isinstance(ticks, int) or isinstance(ticks, bool) or ticks < 0:
+                raise ValueError("ANW inference tick_count is invalid")
+            anw_state = ANWSessionState(
+                workspace=workspace,
+                self_state=self_state,
+                tick_count=ticks,
+                attention_key_cache=raw_anw.get("attention_key_cache"),
+                attention_value_cache=raw_anw.get("attention_value_cache"),
+            )
+        consumed = payload.get("consumed_tokens")
+        if not isinstance(consumed, int) or isinstance(consumed, bool):
+            raise ValueError("inference-state consumed_tokens is invalid")
+        state = cls(
+            past_key_values=cache,
+            anw_state=anw_state,
+            consumed_tokens=consumed,
+            config_sha256=payload["config_sha256"],
+        )
+        state.validate(config)
+        return state
+
+
 @dataclass
 class HybridOutput:
     logits: Tensor
@@ -229,6 +442,7 @@ class HybridOutput:
     retrieved_records: Optional[tuple[Any, ...]] = None
     language_loss: Optional[Tensor] = None
     prediction_loss: Optional[Tensor] = None
+    inference_state: Optional[HybridInferenceState] = None
 
 
 class HybridSuperBrain10M(nn.Module):
@@ -278,12 +492,21 @@ class HybridSuperBrain10M(nn.Module):
         five_symbol: Optional[bool] = None,
         anw_state: Optional[ANWSessionState] = None,
         episodic_index: Optional[BoundedEpisodicIndex] = None,
+        inference_state: Optional[HybridInferenceState] = None,
     ) -> HybridOutput:
         if input_ids.ndim != 2 or input_ids.dtype not in (torch.int32, torch.int64):
             raise ValueError("input_ids must be an integer tensor with shape [batch, time]")
         if input_ids.numel() == 0:
             raise ValueError("input_ids cannot be empty")
         c = self.config
+        if inference_state is not None:
+            if not use_cache:
+                raise ValueError("inference_state requires use_cache=True")
+            if past_key_values is not None or anw_state is not None:
+                raise ValueError("pass inference_state or separate cache/state arguments, not both")
+            inference_state.validate(c)
+            past_key_values = inference_state.past_key_values
+            anw_state = inference_state.anw_state
         old_cache = tuple(past_key_values or ())
         if old_cache and len(old_cache) != len(self.layers):
             raise ValueError("past_key_values length must match number of layers")
@@ -292,6 +515,8 @@ class HybridSuperBrain10M(nn.Module):
                 "ANW-enabled continuation requires the matching resumable anw_state"
             )
         past_len = old_cache[0][0].shape[-2] if old_cache else 0
+        if inference_state is not None and inference_state.consumed_tokens != past_len:
+            raise ValueError("inference-state token counter does not match GQA cache length")
         if past_len + input_ids.shape[1] > c.max_seq_len:
             raise ValueError("sequence plus cache exceeds max_seq_len")
         # Embedding performs device-side token-range validation without a host sync.
@@ -350,6 +575,15 @@ class HybridSuperBrain10M(nn.Module):
             loss = language_loss
             if prediction_loss is not None:
                 loss = loss + c.anw_prediction_loss_weight * prediction_loss
+        next_inference_state = None
+        if use_cache:
+            next_inference_state = HybridInferenceState(
+                past_key_values=tuple(new_cache),
+                anw_state=next_anw_state,
+                consumed_tokens=past_len + input_ids.shape[1],
+                config_sha256=_hybrid_config_fingerprint(c),
+            )
+            next_inference_state.validate(c)
         return HybridOutput(
             logits=logits, loss=loss,
             past_key_values=tuple(new_cache) if use_cache else None,
@@ -359,4 +593,5 @@ class HybridSuperBrain10M(nn.Module):
             retrieved_records=retrieved_records,
             language_loss=language_loss,
             prediction_loss=prediction_loss,
+            inference_state=next_inference_state,
         )

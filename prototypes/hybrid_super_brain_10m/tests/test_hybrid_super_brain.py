@@ -1,9 +1,11 @@
 from __future__ import annotations
 from fractions import Fraction
+import tempfile
+from pathlib import Path
 import unittest
 import torch
 
-from model import HybridConfig, HybridSuperBrain10M, five_symbol_ste
+from model import HybridConfig, HybridInferenceState, HybridSuperBrain10M, five_symbol_ste
 from anw import ANWConfig, ANWCore, BoundedEpisodicIndex
 from memory import ExactHippocampus, RationalMemoryGate, MemoryConflictError
 from alu import ExactALU, ALULimitError
@@ -81,6 +83,85 @@ class TestHybridSuperBrain(unittest.TestCase):
         ):
             self.assertIsNotNone(parameter.grad)
             self.assertTrue(torch.isfinite(parameter.grad).all())
+
+    def test_unified_inference_state_roundtrip_resumes_gqa_and_anw_together(self):
+        torch.manual_seed(31)
+        model = HybridSuperBrain10M(self._integrated_config()).eval()
+        ids = torch.randint(0, model.config.vocab_size, (2, 11))
+        with torch.inference_mode():
+            full = model(ids, reasoning_steps=2).logits
+            prefix = model(ids[:, :7], use_cache=True, reasoning_steps=2)
+        self.assertIsNotNone(prefix.inference_state)
+        self.assertEqual(prefix.inference_state.consumed_tokens, 7)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "hybrid-session.pt"
+            prefix.inference_state.save(path, config=model.config)
+            restored = HybridInferenceState.load(
+                path, config=model.config
+            )
+            clone = restored.clone()
+            clone.anw_state.workspace.zero_()
+            self.assertFalse(torch.equal(
+                clone.anw_state.workspace, restored.anw_state.workspace
+            ))
+            with torch.inference_mode():
+                resumed = model(
+                    ids[:, 7:], inference_state=restored,
+                    use_cache=True, reasoning_steps=2,
+                )
+        self.assertTrue(torch.allclose(
+            full[:, 7:], resumed.logits, atol=4e-4, rtol=4e-4
+        ))
+        self.assertEqual(resumed.inference_state.consumed_tokens, 11)
+        self.assertEqual(resumed.inference_state.past_key_values[0][0].shape[-2], 11)
+        self.assertEqual(
+            resumed.inference_state.anw_state.attention_key_cache.shape[-2], 3
+        )
+
+    def test_unified_inference_state_rejects_configuration_and_cache_mismatch(self):
+        model = HybridSuperBrain10M(self._integrated_config()).eval()
+        ids = torch.randint(0, model.config.vocab_size, (1, 5))
+        out = model(ids, use_cache=True)
+        state = out.inference_state
+        other_config = HybridConfig(
+            **{**model.config.__dict__, "dropout": 0.1}
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            state_path = Path(directory) / "state.pt"
+            state.save(state_path, config=model.config)
+            with self.assertRaisesRegex(ValueError, "fingerprint mismatch"):
+                HybridInferenceState.load(state_path, config=other_config)
+        malformed = state.clone()
+        malformed.past_key_values = malformed.past_key_values[:-1]
+        with self.assertRaisesRegex(ValueError, "layer count"):
+            malformed.validate(model.config)
+        with self.assertRaisesRegex(ValueError, "pass inference_state or separate"):
+            model(
+                ids[:, :1], inference_state=state,
+                past_key_values=state.past_key_values, use_cache=True,
+            )
+
+    def test_unified_inference_state_supports_legacy_base_model(self):
+        config = HybridConfig(
+            vocab_size=64, d_model=32, n_layers=2, n_heads=4, n_kv_heads=2,
+            ffn_dim=64, max_seq_len=32, refinement_dim=16,
+        )
+        model = HybridSuperBrain10M(config).eval()
+        ids = torch.randint(0, config.vocab_size, (1, 7))
+        with torch.inference_mode():
+            full = model(ids).logits
+            prefix = model(ids[:, :4], use_cache=True)
+        self.assertIsNone(prefix.inference_state.anw_state)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "base-state.pt"
+            prefix.inference_state.save(path, config=config)
+            restored = HybridInferenceState.load(path, config=config)
+            with torch.inference_mode():
+                suffix = model(ids[:, 4:], inference_state=restored, use_cache=True)
+        self.assertTrue(torch.allclose(
+            full[:, 4:], suffix.logits, atol=3e-4, rtol=3e-4
+        ))
+        self.assertEqual(suffix.inference_state.consumed_tokens, 7)
 
     def test_integrated_anw_respects_latent_tick_budget(self):
         model = HybridSuperBrain10M(self._integrated_config())
