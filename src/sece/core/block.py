@@ -28,7 +28,7 @@ class SECEBlock(nn.Module):
     """One wave layer plus session fast-memory read; fusion every fourth layer."""
     def __init__(self,d_model:int,*,modes:int=4,use_emergency_attention:bool=False,
                  use_cognitive_fusion:bool=False,emergency_heads:int=4,
-                 emergency_kv_heads:int|None=None,emergency_window:int=256):
+                 emergency_kv_heads:int|None=1,emergency_window:int=256):
         super().__init__()
         if d_model%8: raise ValueError("d_model must be divisible by 8 for Cl(3,0)")
         self.d_model=d_model

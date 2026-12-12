@@ -12,6 +12,9 @@ model:
   attractors_per_layer: 128
   top_k_banks: 2
   emergency_attention_layers_1_based: [6, 12]
+  emergency_query_heads: 16
+  emergency_kv_heads: 4
+  emergency_window: 256
 quantization:
   codebook: [-1.5, -0.5, 0.0, 0.5, 1.5]
   group_size: 64

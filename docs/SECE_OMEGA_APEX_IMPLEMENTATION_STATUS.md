@@ -47,6 +47,7 @@
 - tests/test_sece_world_model_integration.py: JEPA loss, action contract, counterfactual prediction and evidence-weighted beliefs.
 - tests/test_sece_reasoning_spine.py: somatic step modulation, integrity write-freeze, exact ALU/law, EFE guard and sleep rollback.
 - tests/test_sece_gqa_bridge.py: 16:4 GQA shapes, parameter-ledger consistency, causal masking and homotopy detach.
+- tests/test_sece_gqa_bridge.py: 16:4 GQA shapes, parameter-ledger consistency, causal masking and homotopy detach.
 - tests/test_sece_quantized_linear.py: full-to-hard annealing, partial-group RMS scale, STE gradient and recursive Linear conversion.
 - tests/test_sece_training_runner.py: tiny CPU train/save/resume integration test with data hash checks.
 
@@ -55,7 +56,7 @@
 1. SECEOmegaEngine is an executable small-width reference, not the 2.02B forward engine. It enforces a safety cap to prevent accidental flagship tensor allocation.
 2. SECEApexShapeGraph verifies declared tensor shapes and ledger arithmetic on the meta device. It is not a complete forward graph, trained checkpoint or optimizer-memory proof.
 3. The 15.1M flagship auxiliary reserve still needs exact tensor-level ownership across byte patcher, glyph/audio encoders, AST, JEPA and MTP heads.
-4. The full flagship wiring must connect the 24-layer parameter banks, routed attractors, persistent local-attention KV cache, exact landmark vault and ANW bus in one executable forward graph. The current GQA bridge is a causal per-call reference and does not yet persist a streaming KV cache.
+4. The full flagship wiring must connect the 24-layer parameter banks, routed attractors, persistent local-attention KV cache, exact landmark vault and ANW bus in one executable forward graph. The current GQA bridge is a causal per-call reference and does not yet persist a streaming KV cache. The current GQA bridge is a causal per-call reference and does not yet persist a streaming KV cache.
 5. Landmark candidate selection is a bounded linear scan, not O(1) product-key or SimHash retrieval. Exact payload bytes are retained and checksummed.
 6. The PyTorch pair-LUT is a correctness reference, not a fused T-MAC/CUDA/XLA kernel. No mobile speed or multiplier-free end-to-end claim is verified.
 7. Chunked wave GEMM parity has CPU tests; BF16/FP16/GPU/TPU numerical tolerances, throughput, memory and energy remain to be measured.

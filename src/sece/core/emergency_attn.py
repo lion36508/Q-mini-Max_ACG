@@ -14,9 +14,10 @@ class EmergencyAttention(nn.Module):
     def __init__(self,d_model:int,heads:int=4,window:int=256,initial_gate:float=1.0,
                  kv_heads:int|None=None):
         super().__init__()
-        kv_heads=heads if kv_heads is None else kv_heads
+        kv_heads=max(1,heads//4) if kv_heads is None else kv_heads
         if (d_model<=0 or heads<=0 or kv_heads<=0 or d_model%heads or
-            heads%kv_heads or window<=0 or not math.isfinite(initial_gate)):
+            heads%4 or heads%kv_heads or heads//kv_heads!=4 or
+            window<=0 or not math.isfinite(initial_gate)):
             raise ValueError("invalid grouped-query attention dimensions or gate")
         self.d_model,self.heads,self.kv_heads,self.window=d_model,heads,kv_heads,window
         self.head_dim=d_model//heads
