@@ -33,13 +33,16 @@ class SparseLandmarkVault:
         self._records.append(record)
         if len(self._records)>self.capacity: self._records=self._records[-self.capacity:]
         return record.record_id
-    def retrieve(self,query:Tensor,*,top_k:int=4,min_score:float=-1.0)->list[tuple[LandmarkRecord,float]]:
+    def retrieve(self,query:Tensor,now:float|None=None,*,top_k:int=4,min_score:float=-1.0)->list[tuple[LandmarkRecord,float]]:
         if query.ndim!=1 or top_k<=0: raise ValueError("query must be a vector and top_k positive")
+        if now is not None and not math.isfinite(now): raise ValueError("now must be finite")
         ranked=[]
         for r in self._records:
             key=torch.tensor(r.key,device=query.device,dtype=query.dtype)
             if key.shape!=query.shape: continue
-            score=float(F.cosine_similarity(query[None],key[None]).item())*r.confidence
+            age=0.0 if now is None else max(0.0,float(now)-r.timestamp)
+            temporal_decay=(1.0+age)**(-1.0) if now is not None else 1.0
+            score=float(F.cosine_similarity(query[None],key[None]).item())*r.confidence*temporal_decay
             if score>=min_score: ranked.append((r,score))
         ranked.sort(key=lambda pair:(pair[1],pair[0].timestamp),reverse=True)
         return [(r,score) for r,score in ranked[:top_k] if self.verify(r)]
