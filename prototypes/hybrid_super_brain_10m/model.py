@@ -445,6 +445,7 @@ class HybridOutput:
     retrieved_records: Optional[tuple[Any, ...]] = None
     language_loss: Optional[Tensor] = None
     prediction_loss: Optional[Tensor] = None
+    prediction_residuals: Optional[Tensor] = None
     confidence_logits: Optional[Tensor] = None
     confidence_loss: Optional[Tensor] = None
     inference_state: Optional[HybridInferenceState] = None
@@ -539,6 +540,7 @@ class HybridSuperBrain10M(nn.Module):
         anw_diagnostics = None
         retrieved_records = None
         prediction_loss = None
+        prediction_residuals = None
         confidence_logits = None
         confidence_loss = None
         if self.anw is not None:
@@ -552,9 +554,9 @@ class HybridSuperBrain10M(nn.Module):
                 x, anw_state, episodic_index=episodic_index,
                 latent_ticks=reasoning_steps,
             )
-            prediction_loss = torch.stack(
+            prediction_residuals = torch.stack(
                 [item.prediction_residual for item in anw_diagnostics], dim=1
-            ).mean()
+            )
             confidence_logits = torch.stack(
                 [item.confidence_logit for item in anw_diagnostics], dim=1
             )
@@ -583,12 +585,23 @@ class HybridSuperBrain10M(nn.Module):
                 raise ValueError("labels must have the same shape as input_ids")
             if input_ids.shape[1] < 2:
                 raise ValueError("at least two tokens are required for next-token loss")
+            valid_targets = labels[:, 1:] != -100
+            if not valid_targets.any():
+                raise ValueError("labels must contain at least one non-ignored next-token target")
             language_loss = F.cross_entropy(
                 logits[:, :-1, :].contiguous().view(-1, c.vocab_size),
                 labels[:, 1:].contiguous().view(-1),
             )
             loss = language_loss
-            if prediction_loss is not None:
+            if prediction_residuals is not None:
+                # A residual at position t is only a supervised target when
+                # token t predicts a non-ignored label at t+1.
+                residual_targets = prediction_residuals[:, :-1]
+                if residual_targets.shape != valid_targets.shape:
+                    raise ValueError("ANW residual trace does not align with next-token targets")
+                prediction_loss = (
+                    residual_targets * valid_targets.to(residual_targets.dtype)
+                ).sum() / valid_targets.sum().to(residual_targets.dtype)
                 loss = loss + c.anw_prediction_loss_weight * prediction_loss
             if confidence_logits is not None:
                 target_shape = labels[:, 1:].shape
@@ -608,9 +621,6 @@ class HybridSuperBrain10M(nn.Module):
                         raise ValueError("confidence_targets must be finite")
                     if ((targets < 0) | (targets > 1)).any():
                         raise ValueError("confidence_targets must be in [0, 1]")
-                valid_targets = labels[:, 1:] != -100
-                if not valid_targets.any():
-                    raise ValueError("confidence loss requires at least one non-ignored target")
                 confidence_element_loss = F.binary_cross_entropy_with_logits(
                     confidence_logits[:, :-1], targets, reduction="none"
                 )
@@ -636,6 +646,7 @@ class HybridSuperBrain10M(nn.Module):
             retrieved_records=retrieved_records,
             language_loss=language_loss,
             prediction_loss=prediction_loss,
+            prediction_residuals=prediction_residuals,
             confidence_logits=confidence_logits,
             confidence_loss=confidence_loss,
             inference_state=next_inference_state,
