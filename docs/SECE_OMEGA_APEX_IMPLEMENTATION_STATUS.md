@@ -43,6 +43,8 @@
 - tests/test_sece_grounded_memory.py: entropy patcher, exact recall, session separation and time-jump checks.
 - tests/test_sece_session_persistence.py: versioned save/resume, restricted load and checksum validation.
 - tests/test_sece_world_model_integration.py: JEPA loss, action contract, counterfactual prediction and evidence-weighted beliefs.
+- tests/test_sece_quantized_linear.py: full-to-hard annealing, partial-group RMS scale, STE gradient and recursive Linear conversion.
+- tests/test_sece_training_runner.py: tiny CPU train/save/resume integration test with data hash checks.
 
 ## Honest remaining gaps
 

@@ -233,3 +233,6 @@ Run `python scripts/train_sece_byte.py --data /path/to/corpus.txt --output runs/
 ### Five-symbol training schedule
 
 The small SECE engine converts its ordinary Linear leaves to STE-capable `FiveSymbolLinear` modules. Stage-1 training enables a soft-to-hard blend during the first 10% of total steps and keeps hard five-symbol forward weights afterwards. This is training-time fake quantization; the pair-LUT and packed archive remain separate inference/export paths.
+
+
+The Stage-1 trainer now enables the five-symbol STE quantization schedule (0→hard over the first 10% of steps). Inference/export must restore the trained schedule explicitly with `model.set_quantization_schedule(step, total_steps, enabled=True)`; saved state-dicts do not secretly toggle the quantizer.
