@@ -17,6 +17,7 @@
 - Connected ANW sequence path: each token passes through local causal attention, then bounded recurrent workspace updates; optional episodic retrieval returns exact source records and feeds a separate latent memory context into the workspace. Its rolling W−1 attention KV cache is part of the caller-owned session state, supports save/resume between chunks, and is checked against one-shot sequence processing.
 - Optional single-model fusion: set `HybridConfig(enable_anw=True, ...)` to place ANW inside the same `HybridSuperBrain10M` forward path, sharing the token embedding and language-model output head. Per-token workspace/self-state traces are fused at the matching token position to preserve causal isolation; no second dialogue agent is introduced.
 - Bounded latent ticks: `reasoning_steps` controls both shared-weight refinement and the ANW workspace update count (subject to `anw_max_reasoning_ticks`). With ANW enabled, training adds `anw_prediction_loss_weight × mean(prediction_residual)` to next-token cross-entropy; the component losses are exposed separately in `HybridOutput`.
+- Supervised confidence head: the ANW confidence monitor emits per-token logits. During next-token training, its default target is whether the detached next-token argmax was correct; reviewed correctness labels can instead be supplied as `confidence_targets` with shape `[batch, sequence_length - 1]`. Masked `-100` language targets are excluded. `anw_confidence_loss_weight × BCEWithLogits` is added to the total objective, and confidence logits/loss are exposed separately for held-out calibration.
 - CPU tests for causal isolation, cache equivalence, state persistence/isolation, episodic immutability, calibration gates, finite gradients and arithmetic.
 - Reproducible prototype training engine with manifest/tokenizer/data hashes, license and privacy provenance, disjoint document-level train/validation checks, deterministic batching, gradient accumulation, validation metrics and strict atomic full-state checkpoints.
 
@@ -68,31 +69,6 @@ with torch.inference_mode():
 
 The bundle schema is versioned and checks the model configuration, cache layer/head/sequence shapes, finite tensor values, batch consistency and ANW token/tick state. Use only the exact same model weights/checkpoint with which the state was created: the current fingerprint checks configuration, not the model tensor bytes. Episodic memory records are stored separately and are not included in this inference-state file. Treat session bundles as private because they contain internal activations and cached context.
 
-## Unified inference state save/resume
-
-When calling the language model with `use_cache=True`, `HybridOutput.inference_state` bundles the GQA layer caches and (when enabled) the ANW workspace/self-state/rolling local-attention cache. Save and restore the bundle as one unit:
-
-~~~python
-from model import HybridConfig, HybridSuperBrain10M, HybridInferenceState
-
-config = HybridConfig(enable_anw=True)
-model = HybridSuperBrain10M(config).eval()
-
-with torch.inference_mode():
-    prefix = model(prefix_token_ids, use_cache=True)
-    prefix.inference_state.save("session-state.pt", config=config)
-
-restored = HybridInferenceState.load("session-state.pt", config=config)
-with torch.inference_mode():
-    continuation = model(
-        next_token_ids,
-        inference_state=restored,
-        use_cache=True,
-    )
-~~~
-
-The bundle schema is versioned and checks the model configuration, cache layer/head/sequence shapes, finite tensor values, batch consistency and ANW token/tick state. Use only the exact same model weights/checkpoint with which the state was created: the current fingerprint checks configuration, not the model tensor bytes. Episodic memory records are stored separately and are not included in this inference-state file. Treat session bundles as private because they contain internal activations and cached context.
-
 ## Run
 
 Python 3.10+ and PyTorch:
@@ -115,7 +91,7 @@ Colab notebooks: [CPU/GPU smoke test](colab/Hybrid-Super-Brain-10M-Smoke-Test.ip
 - The current sequence-to-memory adapter queries the capped index synchronously on CPU; accelerator-scale retrieval needs a separately profiled device-resident or ANN index.
 - The unified inference-state bundle validates model configuration and cache shapes, but does not hash the full model tensor weights. Resume it only with the exact same model checkpoint; persistent episodic records remain a separate file.
 - The unified inference-state bundle validates model configuration and cache shapes, but does not hash the full model tensor weights. Resume it only with the exact same model checkpoint; persistent episodic records remain a separate file.
-- Confidence abstains until a trained confidence head is calibrated on held-out correctness labels and evidence is present. Calibration alone does not prove an answer true.
+- Confidence abstains until the confidence head has been trained from correctness targets and then calibrated on a disjoint held-out set with `ConfidenceCalibrator`; evidence is still required. Training-time self-correctness targets are not a substitute for held-out calibration, and calibration alone does not prove an answer true.
 - The ANW residual objective is a one-step workspace prediction-error proxy, not a complete variational free-energy objective. Its usefulness must be demonstrated by ablations and held-out task metrics; the confidence head also requires training and separate calibration.
 - Canonical episode payloads are immutable; derived summaries are versioned separately.
 - Heartbeat permission is an explicit one-tick budget token; this module does not run a background process or execute tools.
