@@ -1,0 +1,103 @@
+name: Import complete SECE-Ω history
+
+on:
+  push:
+    branches:
+      - integration/sece-omega-apex-import
+    paths:
+      - research/sece_omega/upload_parts/manifest.json
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sece-omega-complete-history-import
+  cancel-in-progress: false
+
+jobs:
+  import-all-history:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout integration branch
+        uses: actions/checkout@v4
+        with:
+          ref: integration/sece-omega-apex-import
+          fetch-depth: 0
+
+      - name: Reassemble, verify, and extract the complete source archive
+        shell: bash
+        run: |
+          python - <<'PY'
+          import base64, hashlib, io, json, lzma, pathlib, tarfile
+
+          root = pathlib.Path("research/sece_omega")
+          parts_dir = root / "upload_parts"
+          manifest = json.loads((parts_dir / "manifest.json").read_text())
+          expected_count = 25
+          if manifest["part_count"] != expected_count:
+              raise SystemExit(f"Expected {expected_count} archive parts")
+
+          encoded = "".join(
+              (parts_dir / f"part-{i:02d}.txt").read_text().strip()
+              for i in range(expected_count)
+          )
+          compressed = base64.b64decode(encoded, validate=True)
+          archive_sha = hashlib.sha256(compressed).hexdigest()
+          if archive_sha != manifest["archive_sha256"]:
+              raise SystemExit(f"Archive checksum mismatch: {archive_sha}")
+
+          tar_bytes = lzma.decompress(compressed)
+          destination = root / "history"
+          destination.mkdir(parents=True, exist_ok=True)
+          records = []
+          with tarfile.open(fileobj=io.BytesIO(tar_bytes), mode="r:") as archive:
+              members = [m for m in archive.getmembers() if m.isfile()]
+              if len(members) != 125:
+                  raise SystemExit(f"Expected 125 regular files, found {len(members)}")
+              for member in members:
+                  name = member.name.replace("\\", "/")
+                  path = pathlib.PurePosixPath(name)
+                  if path.is_absolute() or ".." in path.parts or not name.startswith("history/"):
+                      raise SystemExit(f"Unsafe archive path: {name}")
+                  source = archive.extractfile(member)
+                  if source is None:
+                      raise SystemExit(f"Could not read {name}")
+                  data = source.read()
+                  relative = pathlib.PurePosixPath(*path.parts[1:])
+                  target = destination.joinpath(*relative.parts)
+                  target.parent.mkdir(parents=True, exist_ok=True)
+                  target.write_bytes(data)
+                  records.append({
+                      "path": str(target).replace("\\", "/"),
+                      "size_bytes": len(data),
+                      "sha256": hashlib.sha256(data).hexdigest()
+                  })
+
+          archives_dir = root / "archives"
+          archives_dir.mkdir(parents=True, exist_ok=True)
+          archive_path = archives_dir / "SECE-OMEGA-COMPLETE-HISTORY.tar.xz"
+          archive_path.write_bytes(compressed)
+          report = {
+              "status": "complete_history_imported",
+              "archive_sha256": archive_sha,
+              "files_imported": len(records),
+              "files": sorted(records, key=lambda x: x["path"])
+          }
+          (root / "ARCHIVE_IMPORT_MANIFEST.json").write_text(
+              json.dumps(report, indent=2) + "\n"
+          )
+          print(json.dumps({k: v for k, v in report.items() if k != "files"}, indent=2))
+          PY
+
+      - name: Commit all source, tests, notebooks, ideas, configs and reports
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add research/sece_omega/history research/sece_omega/archives/SECE-OMEGA-COMPLETE-HISTORY.tar.xz research/sece_omega/ARCHIVE_IMPORT_MANIFEST.json
+          if git diff --cached --quiet; then
+            echo "No changes to import."
+            exit 0
+          fi
+          git commit -m "research(sece): import complete SECE-Ω source and development history"
+          git push origin HEAD:integration/sece-omega-apex-import
