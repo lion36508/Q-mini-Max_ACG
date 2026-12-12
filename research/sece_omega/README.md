@@ -1,26 +1,25 @@
-# SECE-Ω Research Archive
+# SECE-Ω Complete Research Archive
 
-This folder is the versioned import area for all SECE-Ω work from the initial mathematical prototype through v0.1, post-probabilistic v0.2, unified v0.3, SECE-Ω Apex, and Functional Affect / Active Causal Intervention.
+This branch is the dedicated historical import area for the SECE-Ω project, from the earliest mathematical/core prototype through v0.1, post-probabilistic v0.2, unified v0.3, SECE-Ω Apex and its Functional Affect / Active Causal Intervention extensions.
 
-## Complete history payload
+## What will be imported
 
-The complete archive is intended at:
-`research/sece_omega/SECE-OMEGA-COMPLETE-HISTORY.zip`
+The complete-history ZIP contains 125 original files. The transfer notebook adds each file separately under `research/sece_omega/history/` so source, tests, reports, configs and notebooks are directly browsable, and it also preserves the original ZIP.
 
-Expected SHA-256:
-`30c3a78924864d7d40cb99e35c736b5846d6196d20bda18213b92acb03976cfa`
+Historical families:
+- Initial core prototype and v0.1;
+- Post-probabilistic v0.2: Algorithmic Law, Clifford, Sheaf, Hyperbolic and AST research;
+- Unified v0.3: integrated model, gate scripts, reports and Colab T4 notebook;
+- Apex: 24-layer macro-block architecture, five hardware/math upgrades, Landmark Vault, quantizer/LUT references, fixed-slot bytes, MTP-4 and reasoning spine;
+- Functional Affect: Interoception/Valence, Neuromodulatory Somatic Loop, Active Causal Intervention, Recursive Self-Model and Coupled Social Valence;
+- Historical mathematical audits, blueprints, CPU reports, tests, notebooks and version ZIPs.
 
-The archive preserves separate historical source snapshots and includes:
-- initial SECE-Ω core source, tests, verification scripts and CPU reports;
-- post-probabilistic Algorithmic Law, Clifford, Sheaf, Hyperbolic and AST research source and verification;
-- v0.3 unified package, configuration, gate scripts, reports and Colab notebook;
-- Apex 24-layer package, five hardware/math upgrades, Cognitive Friend-Agent workspace, Functional Affect and Causal Loop additions, tests, reports and Colab notebook;
-- math audits, 2B blueprint, intermediate architecture notes and historical CPU reports.
+## Upload the full history
 
-## Upload status
+Open `SECE-OMEGA-Complete-History-GitHub-Transfer.ipynb` in Colab, upload the ZIP generated in the project conversation and run its cells. It verifies the archive SHA-256 and then imports all 125 files using one fast-forward commit to this branch. A fine-grained token is entered only into a hidden prompt; do not paste tokens into chat.
 
-The integration branch and archive index/restore instructions exist. The binary archive itself still needs to be uploaded. Run `upload_history_archive.py` with the ZIP and a fine-grained GitHub token restricted to this repository with Contents: Read and write. The script targets this integration branch only; it does not change `main`.
+See `RESTORE.md` for exact steps and validation output.
 
-## Important status discipline
+## Safety and status
 
-This is a research snapshot, not a trained model release. CPU unit-test results do not imply CUDA/T4/TPU speed, long-context quality, consciousness, or Transformer superiority. Hardware gates and matched-budget training comparisons must be run and recorded separately. No 35M/2.02B trained checkpoint is included.
+This import is isolated on `integration/sece-omega-apex-import`; existing repository `main` and QZ1/EVO model files are not modified. The archive is a research snapshot, not a trained model release. CPU tests do not imply CUDA/T4/TPU speed, full 35M/2.02B training, long-context accuracy, consciousness, or Transformer superiority.
