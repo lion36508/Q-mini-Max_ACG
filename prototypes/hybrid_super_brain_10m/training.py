@@ -16,6 +16,8 @@ import os
 from pathlib import Path
 import random
 import re
+import sys
+import warnings
 from typing import Any, Optional
 
 import torch
@@ -412,12 +414,16 @@ class PrototypeTrainer:
         device: torch.device | str,
         manifest_sha256: str,
         tokenizer_sha256: str,
+        source_revision: str = "unknown",
     ) -> None:
         config.validate()
         if not _SHA256_RE.fullmatch(manifest_sha256):
             raise ValueError("manifest_sha256 must be a lowercase SHA-256")
         if not _SHA256_RE.fullmatch(tokenizer_sha256):
             raise ValueError("tokenizer_sha256 must be a lowercase SHA-256")
+        if not isinstance(source_revision, str) or not source_revision.strip():
+            raise ValueError("source_revision must be a non-empty string")
+        self.source_revision = source_revision.strip()
         self.config = config
         self.device = torch.device(device)
         if self.device.type == "cuda" and not torch.cuda.is_available():
@@ -581,6 +587,9 @@ class PrototypeTrainer:
             "train_config_sha256": self.train_config_sha256,
             "manifest_sha256": self.manifest_sha256,
             "tokenizer_sha256": self.tokenizer_sha256,
+            "source_revision": self.source_revision,
+            "python_version": sys.version,
+            "torch_version": str(torch.__version__),
             "model_state": {
                 key: value.detach().cpu()
                 for key, value in self.model.state_dict().items()
@@ -627,6 +636,13 @@ class PrototypeTrainer:
         for key, value in expected.items():
             if payload.get(key) != value:
                 raise ValueError(f"checkpoint {key} mismatch; refusing unsafe resume")
+        saved_revision = payload.get("source_revision", "unknown")
+        if saved_revision != self.source_revision:
+            warnings.warn(
+                f"checkpoint source revision {saved_revision} differs from current "
+                f"{self.source_revision}; review implementation compatibility",
+                RuntimeWarning,
+            )
         global_step = payload.get("global_step")
         if not isinstance(global_step, int) or isinstance(global_step, bool) or not 0 <= global_step <= self.config.max_steps:
             raise ValueError("checkpoint global_step is invalid")
