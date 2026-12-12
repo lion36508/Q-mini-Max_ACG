@@ -5,11 +5,17 @@ and explicit state. Exact memory and arithmetic are separate modules.
 """
 from __future__ import annotations
 from dataclasses import dataclass
-from typing import Optional, Sequence
+import math
+from typing import Any, Optional, Sequence
 
 import torch
 from torch import Tensor, nn
 import torch.nn.functional as F
+
+if __package__:
+    from .anw import ANWConfig, ANWCore, ANWSessionState, BoundedEpisodicIndex
+else:
+    from anw import ANWConfig, ANWCore, ANWSessionState, BoundedEpisodicIndex
 
 
 @dataclass(frozen=True)
@@ -26,6 +32,13 @@ class HybridConfig:
     max_reasoning_steps: int = 4
     five_symbol: bool = False
     rope_theta: float = 10000.0
+    enable_anw: bool = False
+    anw_local_window: int = 128
+    anw_workspace_slots: int = 4
+    anw_specialists: int = 8
+    anw_specialist_top_k: int = 2
+    anw_max_reasoning_ticks: int = 4
+    anw_prediction_loss_weight: float = 0.1
 
     def validate(self) -> None:
         if self.vocab_size <= 8 or self.d_model <= 0 or self.n_layers <= 0 or self.ffn_dim <= 0:
@@ -38,6 +51,14 @@ class HybridConfig:
             raise ValueError("invalid sequence length or dropout")
         if not 1 <= self.max_reasoning_steps <= 4:
             raise ValueError("max_reasoning_steps must be in [1, 4]")
+        if self.anw_local_window <= 0 or self.anw_workspace_slots <= 0:
+            raise ValueError("ANW local window and workspace slots must be positive")
+        if self.anw_specialists <= 0 or not 1 <= self.anw_specialist_top_k <= self.anw_specialists:
+            raise ValueError("invalid ANW specialist configuration")
+        if not 1 <= self.anw_max_reasoning_ticks <= 4:
+            raise ValueError("anw_max_reasoning_ticks must be in [1, 4]")
+        if not math.isfinite(self.anw_prediction_loss_weight) or self.anw_prediction_loss_weight < 0:
+            raise ValueError("anw_prediction_loss_weight must be finite and non-negative")
 
 
 def five_symbol_ste(weight: Tensor, eps: float = 1e-8) -> Tensor:
@@ -203,6 +224,11 @@ class HybridOutput:
     loss: Optional[Tensor]
     past_key_values: Optional[tuple[tuple[Tensor, Tensor], ...]]
     depth_logits: Tensor
+    anw_state: Optional[ANWSessionState] = None
+    anw_diagnostics: Optional[tuple[Any, ...]] = None
+    retrieved_records: Optional[tuple[Any, ...]] = None
+    language_loss: Optional[Tensor] = None
+    prediction_loss: Optional[Tensor] = None
 
 
 class HybridSuperBrain10M(nn.Module):
@@ -217,6 +243,24 @@ class HybridSuperBrain10M(nn.Module):
         self.final_norm = nn.LayerNorm(c.d_model)
         self.refinement = AdaptiveRefinement(c)
         self.output_bias = nn.Parameter(torch.zeros(c.vocab_size))
+        self.anw: Optional[ANWCore] = None
+        self.anw_fusion: Optional[nn.Module] = None
+        self.anw_gate: Optional[nn.Module] = None
+        if c.enable_anw:
+            self.anw = ANWCore(ANWConfig(
+                d_model=c.d_model,
+                n_heads=c.n_heads,
+                local_window=c.anw_local_window,
+                workspace_slots=c.anw_workspace_slots,
+                specialists=c.anw_specialists,
+                specialist_top_k=c.anw_specialist_top_k,
+                max_latent_ticks=c.anw_max_reasoning_ticks,
+            ))
+            self.anw_fusion = nn.Sequential(
+                nn.Linear(2 * c.d_model, c.d_model),
+                nn.Tanh(),
+            )
+            self.anw_gate = nn.Linear(c.d_model, 1)
 
     def parameter_count(self, trainable_only: bool = True) -> int:
         return sum(
@@ -232,6 +276,8 @@ class HybridSuperBrain10M(nn.Module):
         use_cache: bool = False,
         reasoning_steps: int = 1,
         five_symbol: Optional[bool] = None,
+        anw_state: Optional[ANWSessionState] = None,
+        episodic_index: Optional[BoundedEpisodicIndex] = None,
     ) -> HybridOutput:
         if input_ids.ndim != 2 or input_ids.dtype not in (torch.int32, torch.int64):
             raise ValueError("input_ids must be an integer tensor with shape [batch, time]")
@@ -241,6 +287,10 @@ class HybridSuperBrain10M(nn.Module):
         old_cache = tuple(past_key_values or ())
         if old_cache and len(old_cache) != len(self.layers):
             raise ValueError("past_key_values length must match number of layers")
+        if self.anw is not None and old_cache and anw_state is None:
+            raise ValueError(
+                "ANW-enabled continuation requires the matching resumable anw_state"
+            )
         past_len = old_cache[0][0].shape[-2] if old_cache else 0
         if past_len + input_ids.shape[1] > c.max_seq_len:
             raise ValueError("sequence plus cache exceeds max_seq_len")
@@ -254,19 +304,59 @@ class HybridSuperBrain10M(nn.Module):
             if use_cache and present is not None:
                 new_cache.append(present)
         x, depth_logits = self.refinement(x, reasoning_steps)
+        next_anw_state = None
+        anw_diagnostics = None
+        retrieved_records = None
+        prediction_loss = None
+        if self.anw is not None:
+            if reasoning_steps > c.anw_max_reasoning_ticks:
+                raise ValueError("reasoning_steps exceeds configured ANW latent tick budget")
+            if anw_state is None:
+                anw_state = self.anw.initial_state(
+                    input_ids.shape[0], device=x.device, dtype=x.dtype
+                )
+            x, next_anw_state, anw_diagnostics, retrieved_records = self.anw.encode_sequence(
+                x, anw_state, episodic_index=episodic_index,
+                latent_ticks=reasoning_steps,
+            )
+            prediction_loss = torch.stack(
+                [item.prediction_residual for item in anw_diagnostics], dim=1
+            ).mean()
+            # Use each token's post-update workspace/self-state. This preserves
+            # causality: no final-sequence workspace is broadcast backwards.
+            workspace_trace = torch.stack(
+                [item.workspace_summary for item in anw_diagnostics], dim=1
+            )
+            self_trace = torch.stack(
+                [item.self_state for item in anw_diagnostics], dim=1
+            )
+            fusion = self.anw_fusion(torch.cat((workspace_trace, self_trace), dim=-1))
+            gate = torch.sigmoid(self.anw_gate(x))
+            x = x + gate * fusion
+        elif anw_state is not None or episodic_index is not None:
+            raise ValueError("anw_state/episodic_index require HybridConfig.enable_anw=True")
         logits = F.linear(self.final_norm(x), self.token_embedding.weight, self.output_bias)
+        language_loss = None
         loss = None
         if labels is not None:
             if labels.shape != input_ids.shape:
                 raise ValueError("labels must have the same shape as input_ids")
             if input_ids.shape[1] < 2:
                 raise ValueError("at least two tokens are required for next-token loss")
-            loss = F.cross_entropy(
+            language_loss = F.cross_entropy(
                 logits[:, :-1, :].contiguous().view(-1, c.vocab_size),
                 labels[:, 1:].contiguous().view(-1),
             )
+            loss = language_loss
+            if prediction_loss is not None:
+                loss = loss + c.anw_prediction_loss_weight * prediction_loss
         return HybridOutput(
             logits=logits, loss=loss,
             past_key_values=tuple(new_cache) if use_cache else None,
             depth_logits=depth_logits,
+            anw_state=next_anw_state,
+            anw_diagnostics=anw_diagnostics,
+            retrieved_records=retrieved_records,
+            language_loss=language_loss,
+            prediction_loss=prediction_loss,
         )

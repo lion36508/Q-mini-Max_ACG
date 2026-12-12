@@ -4,6 +4,7 @@ import unittest
 import torch
 
 from model import HybridConfig, HybridSuperBrain10M, five_symbol_ste
+from anw import ANWConfig, ANWCore, BoundedEpisodicIndex
 from memory import ExactHippocampus, RationalMemoryGate, MemoryConflictError
 from alu import ExactALU, ALULimitError
 
@@ -41,6 +42,110 @@ class TestHybridSuperBrain(unittest.TestCase):
             prefix = model(ids[:, :-1], use_cache=True)
             step = model(ids[:, -1:], past_key_values=prefix.past_key_values, use_cache=True)
         self.assertTrue(torch.allclose(full, step.logits[:, -1], atol=2e-4, rtol=2e-4))
+
+    @staticmethod
+    def _integrated_config():
+        return HybridConfig(
+            vocab_size=64, d_model=32, n_layers=2, n_heads=4, n_kv_heads=2,
+            ffn_dim=64, max_seq_len=64, refinement_dim=16,
+            enable_anw=True, anw_local_window=4, anw_workspace_slots=3,
+            anw_specialists=4, anw_specialist_top_k=2,
+            anw_max_reasoning_ticks=3,
+        )
+
+    def test_integrated_anw_is_one_language_model_forward_path(self):
+        torch.manual_seed(21)
+        model = HybridSuperBrain10M(self._integrated_config())
+        ids = torch.randint(0, model.config.vocab_size, (2, 7))
+        out = model(ids, labels=ids, use_cache=True, reasoning_steps=2)
+        self.assertEqual(tuple(out.logits.shape), (2, 7, model.config.vocab_size))
+        self.assertTrue(torch.isfinite(out.loss))
+        self.assertTrue(torch.isfinite(out.language_loss))
+        self.assertTrue(torch.isfinite(out.prediction_loss))
+        self.assertTrue(torch.allclose(
+            out.loss,
+            out.language_loss + model.config.anw_prediction_loss_weight * out.prediction_loss,
+        ))
+        self.assertIsNotNone(out.anw_state)
+        self.assertEqual(out.anw_state.tick_count, 14)
+        self.assertEqual(len(out.anw_diagnostics), 7)
+        self.assertEqual(out.anw_state.attention_key_cache.shape[-2], 3)
+        self.assertEqual(model.parameter_count(), sum(p.numel() for p in model.parameters()))
+        out.loss.backward()
+        for parameter in (
+            model.anw.local_attention.qkv.weight,
+            model.anw.workspace.experts[0][0].weight,
+            model.anw.world_predictor[0].weight,
+            model.anw_fusion[0].weight,
+            model.anw_gate.weight,
+        ):
+            self.assertIsNotNone(parameter.grad)
+            self.assertTrue(torch.isfinite(parameter.grad).all())
+
+    def test_integrated_anw_respects_latent_tick_budget(self):
+        model = HybridSuperBrain10M(self._integrated_config())
+        ids = torch.randint(0, model.config.vocab_size, (1, 5))
+        with self.assertRaisesRegex(ValueError, "configured ANW latent tick budget"):
+            model(ids, reasoning_steps=4)
+
+    def test_integrated_anw_causal_future_isolation(self):
+        torch.manual_seed(22)
+        model = HybridSuperBrain10M(self._integrated_config()).eval()
+        first = torch.randint(0, model.config.vocab_size, (1, 8))
+        second = first.clone()
+        second[0, 6] = (second[0, 6] + 7) % model.config.vocab_size
+        with torch.inference_mode():
+            a = model(first).logits
+            b = model(second).logits
+        self.assertTrue(torch.allclose(a[:, :6], b[:, :6], atol=1e-5, rtol=1e-5))
+
+    def test_integrated_anw_streaming_resume_matches_full_forward(self):
+        torch.manual_seed(23)
+        model = HybridSuperBrain10M(self._integrated_config()).eval()
+        ids = torch.randint(0, model.config.vocab_size, (1, 9))
+        with torch.inference_mode():
+            full = model(ids).logits
+            prefix = model(ids[:, :6], use_cache=True)
+            suffix = model(
+                ids[:, 6:], past_key_values=prefix.past_key_values,
+                use_cache=True, anw_state=prefix.anw_state,
+            )
+        self.assertTrue(torch.allclose(full[:, 6:], suffix.logits, atol=3e-4, rtol=3e-4))
+        self.assertEqual(suffix.anw_state.tick_count, 9)
+
+    def test_integrated_cached_continuation_requires_matching_anw_state(self):
+        model = HybridSuperBrain10M(self._integrated_config()).eval()
+        ids = torch.randint(0, model.config.vocab_size, (1, 5))
+        prefix = model(ids[:, :3], use_cache=True)
+        with self.assertRaisesRegex(ValueError, "matching resumable anw_state"):
+            model(ids[:, 3:], past_key_values=prefix.past_key_values, use_cache=True)
+
+    def test_integrated_anw_retrieves_exact_memory_records(self):
+        model = HybridSuperBrain10M(self._integrated_config()).eval()
+        bank = BoundedEpisodicIndex(max_records=2)
+        bank.add(
+            "episode-1", "Exact remembered source.", torch.randn(32),
+            source="unit_test", confidence=0.95,
+        )
+        ids = torch.randint(0, model.config.vocab_size, (1, 3))
+        out = model(ids, episodic_index=bank)
+        self.assertEqual(len(out.retrieved_records), 3)
+        self.assertIsNone(out.loss)
+        self.assertTrue(torch.isfinite(out.prediction_loss))
+        self.assertEqual(
+            out.retrieved_records[0][0][0][0].payload,
+            "Exact remembered source.",
+        )
+
+    def test_anw_arguments_require_anw_enabled(self):
+        model = HybridSuperBrain10M(HybridConfig(
+            vocab_size=64, d_model=32, n_layers=1, n_heads=4,
+            n_kv_heads=2, ffn_dim=64, refinement_dim=16,
+        ))
+        ids = torch.randint(0, model.config.vocab_size, (1, 4))
+        state = ANWCore(ANWConfig(d_model=32, n_heads=4)).initial_state(1)
+        with self.assertRaises(ValueError):
+            model(ids, anw_state=state)
 
     def test_bounded_refinement_and_backward(self):
         model = HybridSuperBrain10M()

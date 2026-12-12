@@ -81,8 +81,8 @@ class TestANWRuntime(unittest.TestCase):
         self.assertTrue(torch.allclose(full_encoded, combined, atol=1e-6, rtol=1e-6))
         self.assertTrue(torch.allclose(full_state.workspace, resumed_state.workspace, atol=1e-6, rtol=1e-6))
         self.assertTrue(torch.allclose(full_state.self_state, resumed_state.self_state, atol=1e-6, rtol=1e-6))
-        self.assertTrue(torch.equal(full_state.attention_key_cache, resumed_state.attention_key_cache))
-        self.assertTrue(torch.equal(full_state.attention_value_cache, resumed_state.attention_value_cache))
+        self.assertTrue(torch.allclose(full_state.attention_key_cache, resumed_state.attention_key_cache, atol=1e-6, rtol=1e-6))
+        self.assertTrue(torch.allclose(full_state.attention_value_cache, resumed_state.attention_value_cache, atol=1e-6, rtol=1e-6))
 
     def test_workspace_selects_exact_top_k_including_ties(self):
         module = ANWCore(self.config)

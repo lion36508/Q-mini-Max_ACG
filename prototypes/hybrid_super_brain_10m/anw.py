@@ -298,6 +298,8 @@ class TickDiagnostics:
     prediction_residual: Tensor
     workspace_delta: Tensor
     selected_specialists: Tensor
+    workspace_summary: Tensor
+    self_state: Tensor
 
 
 @dataclass(frozen=True)
@@ -394,7 +396,9 @@ class ANWCore(nn.Module):
             attention_key_cache=state.attention_key_cache,
             attention_value_cache=state.attention_value_cache,
         )
-        return next_state, TickDiagnostics(residual, delta, selected)
+        return next_state, TickDiagnostics(
+            residual, delta, selected, new_pool, new_self_state
+        )
 
     def encode_sequence(
         self,
@@ -403,6 +407,7 @@ class ANWCore(nn.Module):
         *,
         episodic_index: Optional["BoundedEpisodicIndex"] = None,
         retrieval_top_k: int = 4,
+        latent_ticks: int = 1,
     ) -> tuple[Tensor, ANWSessionState, tuple[TickDiagnostics, ...], tuple[Any, ...]]:
         """Run local causal attention, then process tokens in temporal order.
 
@@ -416,6 +421,8 @@ class ANWCore(nn.Module):
             raise ValueError("sequence length must be non-zero")
         if sequence.shape[0] != state.workspace.shape[0]:
             raise ValueError("sequence and session state batch sizes differ")
+        if not 1 <= latent_ticks <= self.config.max_latent_ticks:
+            raise ValueError("latent_ticks must be within ANWConfig.max_latent_ticks")
         past = None
         if state.attention_key_cache is not None:
             past = (state.attention_key_cache, state.attention_value_cache)
@@ -433,10 +440,22 @@ class ANWCore(nn.Module):
                     token_state, top_k=retrieval_top_k
                 )
                 retrieved.append(matches)
-            current_state, diagnostic = self.forward_tick(
-                token_state, current_state, memory_context=memory_context
-            )
-            diagnostics.append(diagnostic)
+            tick_residuals: list[Tensor] = []
+            diagnostic = None
+            for _ in range(latent_ticks):
+                current_state, diagnostic = self.forward_tick(
+                    token_state, current_state, memory_context=memory_context
+                )
+                tick_residuals.append(diagnostic.prediction_residual)
+            # Preserve the final per-token state while supervising the mean
+            # predictive residual across every bounded latent tick.
+            diagnostics.append(TickDiagnostics(
+                torch.stack(tick_residuals, dim=0).mean(dim=0),
+                diagnostic.workspace_delta,
+                diagnostic.selected_specialists,
+                diagnostic.workspace_summary,
+                diagnostic.self_state,
+            ))
         current_state = ANWSessionState(
             workspace=current_state.workspace,
             self_state=current_state.self_state,
@@ -680,22 +699,21 @@ class BoundedEpisodicIndex:
     def retrieve(
         self, query: Tensor, top_k: int = 4
     ) -> list[tuple[EpisodicRecord, float]]:
-        if not 1 <= top_k <= max(1, len(self._records)):
-            if not self._records and top_k >= 1:
-                return []
-            raise ValueError("top_k must be within the available record count")
-        query = query.detach().to(device="cpu", dtype=torch.float32).reshape(-1)
-        if not torch.isfinite(query).all() or torch.linalg.vector_norm(query) <= 0:
-            raise ValueError("query must be finite and non-zero")
+        if not isinstance(top_k, int) or top_k < 1:
+            raise ValueError("top_k must be a positive integer")
         records = list(self._records.values())
         if not records:
             return []
+        top_k = min(top_k, len(records))
+        query = query.detach().to(device="cpu", dtype=torch.float32).reshape(-1)
+        if not torch.isfinite(query).all() or torch.linalg.vector_norm(query) <= 0:
+            raise ValueError("query must be finite and non-zero")
         if query.numel() != len(records[0].embedding):
             raise ValueError("query embedding dimension mismatch")
         matrix = torch.tensor([r.embedding for r in records], dtype=torch.float32)
         query = F.normalize(query, dim=0)
         scores = matrix @ query
-        values, indices = torch.topk(scores, k=min(top_k, len(records)))
+        values, indices = torch.topk(scores, k=top_k)
         return [(records[int(i)], float(v)) for v, i in zip(values, indices)]
 
     def retrieve_context(
