@@ -1,9 +1,32 @@
 # Autonomous Neural Workspace (ANW) — 2B Cognitive Architecture Contract
 
 **Target:** Q-mini Max, approximately 2B parameters.  
-**Prototype:** Hybrid Super-Brain 10M remains an untrained engineering test-bed.  
-**Status:** architecture proposal with mathematical and implementation acceptance criteria.  
-**Claim boundary:** ANW provides latent deliberation and self-monitoring functions. Its operation is not evidence of phenomenal consciousness.
+**Current implementation:** optional ANW-integrated path inside the untrained Hybrid Super-Brain 10M prototype.  
+**Status:** design contract plus a CPU-CI-tested reference implementation; not a trained 2B architecture.  
+**Claim boundary:** ANW provides experimental latent refinement, workspace routing and self-state monitoring functions. Its operation is not evidence of phenomenal consciousness.
+
+## 0. Implementation status and boundary (updated 2026-12-12)
+
+The first reference implementation has been added under `prototypes/hybrid_super_brain_10m/` and merged through [PR #5](https://github.com/lion36508/Q-mini-Max_ACG/pull/5), [PR #6](https://github.com/lion36508/Q-mini-Max_ACG/pull/6), [PR #7](https://github.com/lion36508/Q-mini-Max_ACG/pull/7) and [PR #8](https://github.com/lion36508/Q-mini-Max_ACG/pull/8).
+
+**Implemented and CPU-CI-tested in the 10M prototype:**
+- Caller-owned session workspace/self-state, isolation, save/load and rolling local-attention KV cache across chunks.
+- Local causal-attention reference that computes only the configured window per query rather than materializing a dense T×T score matrix.
+- Hard-capped episodic records with immutable exact text payloads, SHA-256 checksums, provenance, confidence, timestamp, metadata, separate derived summaries, retrieval and explicit deletion.
+- Competitive specialist workspace with index-based exact Top-K selection and per-token workspace/self-state traces.
+- Optional integration inside one HybridSuperBrain10M language-model path with shared token embedding and output head, causality checks, backward-gradient tests and paired GQA/ANW continuation state.
+- Bounded 1–4 ANW latent updates and a separate one-step prediction-residual auxiliary objective.
+- An explicit heartbeat permission token limited by a caller-provided work-unit budget; no always-running loop or external tool execution.
+
+**Not implemented or not validated yet:**
+- Production fused/block-sparse GPU attention; current sliding-window code is an unfused reference kernel with O(B·H·T·W·D_head) temporary activation storage.
+- Indexed or accelerator-resident retrieval; current exact lookup is a hard-capped CPU O(M·d) scan.
+- A trained world model, confidence head or calibrated stop/abstain policy on reviewed real task data.
+- Full-model plus optimizer/scheduler/scaler/RNG/sampler checkpointing and interrupted-vs-uninterrupted training equivalence.
+- A production external scheduler, task-quality evaluation, actual GPU profiling, power measurement, or integration into the 50M/500M/2B model.
+- Any evidence establishing phenomenal consciousness.
+
+The 10M prototype is an engineering experiment only. Its code and tests are not proof that the 2B target is implemented, trained, efficient or capable. The attention-free Q-Mini-LDL/QZ1 track remains separate from the GQA/SDPA Hybrid Super-Brain prototype.
 
 ## 1. Design objective
 
