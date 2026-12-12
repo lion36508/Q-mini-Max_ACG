@@ -249,7 +249,8 @@ class TestHybridSuperBrain(unittest.TestCase):
         ids = torch.randint(0, model.config.vocab_size, (2, 8))
         out = model(ids, labels=ids, reasoning_steps=3)
         self.assertTrue(torch.isfinite(out.ponder_loss))
-        self.assertEqual(tuple(out.depth_logits.shape), (2, 3))
+        self.assertEqual(tuple(out.depth_logits.shape), (2, 8, 3))
+        self.assertEqual(tuple(out.expected_refinement_steps.shape), (2, 8))
         self.assertEqual(out.refinement_steps_executed, 3)
         self.assertTrue((out.expected_refinement_steps >= 1.0).all())
         self.assertTrue((out.expected_refinement_steps <= 3.0).all())
@@ -277,9 +278,9 @@ class TestHybridSuperBrain(unittest.TestCase):
         with torch.inference_mode():
             out = model(ids, reasoning_steps=3)
         self.assertEqual(out.refinement_steps_executed, 1)
-        self.assertEqual(tuple(out.depth_logits.shape), (2, 1))
+        self.assertEqual(tuple(out.depth_logits.shape), (2, 7, 1))
         self.assertTrue(torch.equal(
-            out.expected_refinement_steps, torch.ones(2)
+            out.expected_refinement_steps, torch.ones(2, 7)
         ))
         self.assertIsNone(out.ponder_loss)
 
@@ -292,9 +293,41 @@ class TestHybridSuperBrain(unittest.TestCase):
         with torch.inference_mode():
             out = model(ids, reasoning_steps=3)
         self.assertEqual(out.refinement_steps_executed, 3)
-        self.assertEqual(tuple(out.depth_logits.shape), (1, 3))
+        self.assertEqual(tuple(out.depth_logits.shape), (1, 7, 3))
         self.assertTrue(torch.equal(
-            out.expected_refinement_steps, torch.tensor([3.0])
+            out.expected_refinement_steps, torch.full((1, 7), 3.0)
+        ))
+
+    def test_adaptive_depth_is_causal_for_earlier_tokens(self):
+        torch.manual_seed(109)
+        model = HybridSuperBrain10M(self._adaptive_config()).eval()
+        ids_a = torch.randint(0, model.config.vocab_size, (1, 9))
+        ids_b = ids_a.clone()
+        ids_b[0, 7] = (ids_b[0, 7] + 13) % model.config.vocab_size
+        with torch.inference_mode():
+            out_a = model(ids_a, reasoning_steps=4)
+            out_b = model(ids_b, reasoning_steps=4)
+        self.assertTrue(torch.allclose(
+            out_a.logits[:, :7], out_b.logits[:, :7], atol=1e-5, rtol=1e-5
+        ))
+        self.assertTrue(torch.equal(
+            out_a.expected_refinement_steps[:, :7],
+            out_b.expected_refinement_steps[:, :7],
+        ))
+
+    def test_adaptive_depth_streaming_resume_matches_full_sequence(self):
+        torch.manual_seed(110)
+        model = HybridSuperBrain10M(self._adaptive_config()).eval()
+        ids = torch.randint(0, model.config.vocab_size, (1, 10))
+        with torch.inference_mode():
+            full = model(ids, reasoning_steps=4).logits
+            prefix = model(ids[:, :6], use_cache=True, reasoning_steps=4)
+            suffix = model(
+                ids[:, 6:], inference_state=prefix.inference_state,
+                use_cache=True, reasoning_steps=4,
+            )
+        self.assertTrue(torch.allclose(
+            full[:, 6:], suffix.logits, atol=4e-4, rtol=4e-4
         ))
 
     def test_fixed_depth_mode_remains_backward_compatible(self):
@@ -305,7 +338,7 @@ class TestHybridSuperBrain(unittest.TestCase):
         self.assertFalse(model.config.adaptive_depth)
         self.assertIsNone(out.ponder_loss)
         self.assertEqual(out.refinement_steps_executed, 2)
-        self.assertTrue(torch.equal(out.expected_refinement_steps, torch.full((2,), 2.0)))
+        self.assertTrue(torch.equal(out.expected_refinement_steps, torch.full((2, 7), 2.0)))
 
     def test_adaptive_depth_config_rejects_invalid_halt_threshold(self):
         base = self._integrated_config()
