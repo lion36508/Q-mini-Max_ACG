@@ -8,8 +8,8 @@
 
 - Causal Grouped-Query Attention using PyTorch SDPA, RoPE and compact KV caching.
 - SwiGLU feed-forward blocks and tied token embeddings.
-- Shared-weight adaptive latent refinement, bounded to 1–4 steps.
-- Optional Adaptive Computation Time (ACT): with `HybridConfig(adaptive_depth=True)`, training uses differentiable halting weights plus a configurable ponder cost; evaluation uses the learned halt threshold and a hard maximum depth. The legacy fixed-depth path remains the default for backward compatibility.
+- Shared-weight latent refinement, bounded to 1–4 steps. Fixed depth remains the default for backward compatibility; optional ACT mode makes the per-token halt controller part of the training objective and inference policy.
+- Optional Adaptive Computation Time (ACT): with `HybridConfig(adaptive_depth=True)`, each token receives its own causal halt logits from its current latent state. Training uses differentiable normalized halting weights plus a configurable ponder cost; evaluation uses the learned halt threshold and a hard maximum. Later tokens cannot affect earlier tokens' halt decisions. The legacy fixed-depth path remains the default for backward compatibility.
 - Optional five-symbol straight-through fake quantization with QZ1 codebook `{-1.5, -0.5, 0, +0.5, +1.5}`. This is not a packed low-bit inference kernel.
 - SQLite exact UTF-8 key/value memory with SHA-256 integrity checks, conflict protection and deletion.
 - Rational memory gate using explicit novelty, usefulness and confidence inputs.
@@ -32,7 +32,7 @@ Default language-model configuration: **10,144,645 trainable parameters** (gener
 
 The prototype now includes a small training engine in training.py and a CLI in train.py. It accepts pre-tokenized JSONL only; it does not download data, train a tokenizer or bundle a dataset. Before training, build a provenance manifest as specified in DATA_FORMAT.md. The loader verifies SHA-256 hashes for the tokenizer and data files, checks token ranges, requires unique document IDs and rejects train/validation document overlap. It builds a compact byte-offset index for JSONL documents and reads token blocks lazily, rather than retaining the full corpus as Python tensors in RAM. The index stores hashed document IDs for train/validation leakage checks and fails if the source file changes during or after indexing.
 
-For a separate adaptive-depth experiment, use the paired files `configs/hybrid_super_brain_10m_anw_adaptive.json` and `configs/train_gpu_adaptive.json`. This runs up to four latent refinement steps during soft-halting training; evaluation can stop earlier using the learned per-depth halt policy. Training therefore costs up to four refinements per token, so profile GPU memory and throughput before a long run. The adaptive mode is opt-in; the standard model config remains fixed-depth until task-quality and compute trade-offs are measured.
+For a separate adaptive-depth experiment, use the paired files `configs/hybrid_super_brain_10m_anw_adaptive.json` and `configs/train_gpu_adaptive.json`. This runs up to four latent refinement steps during differentiable soft-halting training; evaluation may stop each token's refinement earlier, while the whole batch loop ends once all tokens have halted. The current implementation freezes already-halted token states but still executes the batch tensor kernel until all items stop; it is not yet a block-sparse per-token compute kernel. Training therefore costs up to four refinements per token, so profile GPU memory and throughput before a long run. The adaptive mode is opt-in; the standard model config remains fixed-depth until task-quality and compute trade-offs are measured.
 
 Example from this directory:
 
@@ -96,6 +96,7 @@ Colab notebooks: [CPU/GPU smoke test](colab/Hybrid-Super-Brain-10M-Smoke-Test.ip
 - The current sequence-to-memory adapter queries the capped index synchronously on CPU; accelerator-scale retrieval needs a separately profiled device-resident or ANN index.
 - The unified inference-state bundle validates model configuration and cache shapes, but does not hash the full model tensor weights. Resume it only with the exact same model checkpoint; persistent episodic records remain a separate file.
 - Confidence abstains until the confidence head has been trained from correctness targets and then calibrated on a disjoint held-out set with `ConfidenceCalibrator`; evidence is still required. Training-time self-correctness targets are not a substitute for held-out calibration, and calibration alone does not prove an answer true.
+- ACT training evaluates the full configured refinement budget to preserve differentiable halting; it does not reduce training-time compute. Only evaluation/inference can exit early. Expected depth and maximum executed steps are logged so the quality/compute trade-off can be measured.
 - The ANW residual objective is a one-step workspace prediction-error proxy, not a complete variational free-energy objective. Its usefulness must be demonstrated by ablations and held-out task metrics; the confidence head also requires training and separate calibration.
 - Canonical episode payloads are immutable; derived summaries are versioned separately.
 - Heartbeat permission is an explicit one-tick budget token; this module does not run a background process or execute tools.
