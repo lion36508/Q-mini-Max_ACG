@@ -5,7 +5,7 @@ from pathlib import Path
 import unittest
 import torch
 
-from model import HybridConfig, HybridSuperBrain10M, five_symbol_ste
+from model import HybridConfig, HybridInferenceState, HybridSuperBrain10M, five_symbol_ste
 from anw import ANWConfig, ANWCore, BoundedEpisodicIndex
 from memory import ExactHippocampus, RationalMemoryGate, MemoryConflictError
 from alu import ExactALU, ALULimitError
@@ -96,7 +96,7 @@ class TestHybridSuperBrain(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "hybrid-session.pt"
             prefix.inference_state.save(path, config=model.config)
-            restored = __import__("model").HybridInferenceState.load(
+            restored = HybridInferenceState.load(
                 path, config=model.config
             )
             clone = restored.clone()
@@ -127,7 +127,7 @@ class TestHybridSuperBrain(unittest.TestCase):
             **{**model.config.__dict__, "dropout": 0.1}
         )
         with self.assertRaisesRegex(ValueError, "fingerprint mismatch"):
-            __import__("model").HybridInferenceState.load(
+            HybridInferenceState.load(
                 self._state_path_for_test(state), config=other_config
             )
         malformed = state.clone()
