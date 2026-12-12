@@ -9,6 +9,7 @@ import hashlib
 import json
 import math
 import os
+import re
 from pathlib import Path
 from typing import Any, Optional, Sequence
 
@@ -20,6 +21,9 @@ if __package__:
     from .anw import ANWConfig, ANWCore, ANWSessionState, BoundedEpisodicIndex
 else:
     from anw import ANWConfig, ANWCore, ANWSessionState, BoundedEpisodicIndex
+
+
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
 @dataclass(frozen=True)
@@ -566,6 +570,8 @@ class HybridSuperBrain10M(nn.Module):
         self.anw: Optional[ANWCore] = None
         self.anw_fusion: Optional[nn.Module] = None
         self.anw_gate: Optional[nn.Module] = None
+        self._checkpoint_fingerprint: Optional[str] = None
+        self._checkpoint_parameter_signature: Optional[tuple[Any, ...]] = None
         if c.enable_anw:
             self.anw = ANWCore(ANWConfig(
                 d_model=c.d_model,
@@ -588,6 +594,37 @@ class HybridSuperBrain10M(nn.Module):
             if (p.requires_grad or not trainable_only)
         )
 
+    def _parameter_revision_signature(self) -> tuple[Any, ...]:
+        """Cheap mutation signature; no parameter bytes are hashed on each decode."""
+        return tuple(
+            (name, parameter.data_ptr(), int(parameter._version),
+             tuple(parameter.shape), str(parameter.dtype))
+            for name, parameter in self.named_parameters()
+        )
+
+    def bind_checkpoint_fingerprint(self, checkpoint_sha256: str) -> None:
+        """Bind this loaded model to the SHA-256 of its exact checkpoint file.
+
+        Call only after loading the checkpoint. Parameter version/data-pointer
+        tracking invalidates the binding after optimizer updates or state reloads.
+        """
+        if not isinstance(checkpoint_sha256, str) or not _SHA256_RE.fullmatch(checkpoint_sha256):
+            raise ValueError("checkpoint_sha256 must be a lowercase SHA-256")
+        self._checkpoint_fingerprint = checkpoint_sha256
+        self._checkpoint_parameter_signature = self._parameter_revision_signature()
+
+    def _active_checkpoint_fingerprint(self) -> Optional[str]:
+        if self._checkpoint_fingerprint is None:
+            return None
+        if self._checkpoint_parameter_signature != self._parameter_revision_signature():
+            self._checkpoint_fingerprint = None
+            self._checkpoint_parameter_signature = None
+            raise RuntimeError(
+                "model parameters changed after checkpoint fingerprint binding; "
+                "bind the SHA-256 of the newly saved/loaded checkpoint before resuming inference state"
+            )
+        return self._checkpoint_fingerprint
+
     def forward(
         self,
         input_ids: Tensor,
@@ -606,14 +643,23 @@ class HybridSuperBrain10M(nn.Module):
         if input_ids.numel() == 0:
             raise ValueError("input_ids cannot be empty")
         c = self.config
+        checkpoint_fingerprint = self._active_checkpoint_fingerprint()
         if inference_state is not None:
             if not use_cache:
                 raise ValueError("inference_state requires use_cache=True")
             if past_key_values is not None or anw_state is not None:
                 raise ValueError("pass inference_state or separate cache/state arguments, not both")
-            inference_state.validate(c)
+            inference_state.validate(
+                c, checkpoint_sha256=checkpoint_fingerprint
+            )
             past_key_values = inference_state.past_key_values
             anw_state = inference_state.anw_state
+        elif checkpoint_fingerprint is not None and (
+            past_key_values is not None or anw_state is not None
+        ):
+            raise ValueError(
+                "checkpoint-bound continuation requires the unified inference_state bundle"
+            )
         old_cache = tuple(past_key_values or ())
         if old_cache and len(old_cache) != len(self.layers):
             raise ValueError("past_key_values length must match number of layers")
@@ -754,8 +800,11 @@ class HybridSuperBrain10M(nn.Module):
                 anw_state=next_anw_state,
                 consumed_tokens=past_len + input_ids.shape[1],
                 config_sha256=_hybrid_config_fingerprint(c),
+                checkpoint_sha256=checkpoint_fingerprint,
             )
-            next_inference_state.validate(c)
+            next_inference_state.validate(
+                c, checkpoint_sha256=checkpoint_fingerprint
+            )
         return HybridOutput(
             logits=logits, loss=loss,
             past_key_values=tuple(new_cache) if use_cache else None,
