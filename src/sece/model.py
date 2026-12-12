@@ -86,7 +86,7 @@ class SECEOmegaEngine(nn.Module):
         self.workspace_gate=nn.Parameter(torch.tensor(0.1))
         self.schema_gate=nn.Parameter(torch.tensor(0.0))
         self.landmark_projection=nn.Linear(d_model,d_model,bias=False)
-        self.landmark_gate=nn.Parameter(torch.tensor(0.0))
+        self.landmark_gate=nn.Parameter(torch.tensor(0.1))
         self.interoception_engine=InteroceptionEngine()
         self.self_model_engine=RecursiveSelfModel(d_model)
         self.somatic_bus=SomaticNeuromodulatoryBus()
@@ -204,6 +204,8 @@ class SECEOmegaEngine(nn.Module):
         prior_homeostasis=state.workspace.homeostasis
         if prior_homeostasis is None:
             prior_homeostasis=torch.zeros_like(intero.valence)
+        else:
+            prior_homeostasis=prior_homeostasis.to(device=intero.valence.device,dtype=intero.valence.dtype)
         homeostasis=ou_time_jump(prior_homeostasis,elapsed_seconds,theta=0.05)+0.1*intero.valence
         state.workspace.homeostasis=homeostasis.detach()
         state.workspace.valence=intero.valence.detach()

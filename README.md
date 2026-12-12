@@ -208,3 +208,8 @@ The executable `SECEOmegaEngine` is a small-width reference. `SECEApexShapeGraph
 The model reference now applies entropy-weighted fixed four-byte patching before its byte embeddings. Exact landmark payloads are stored per caller session with SHA-256 verification; top-8 vector candidate retrieval returns the original bytes and supplies an embedding-derived context to the model. The session also carries analytical elapsed-time homeostasis and a bounded event-memory service.
 
 These are reference components: landmark candidate selection still scans the stored records, not an O(1) index; the exact 2.02B executable forward graph and real training checkpoint remain future engineering gates.
+
+
+### Session memory persistence
+
+Use `save_session_state(path, state)` and `load_session_state(path)` to atomically persist caller-owned recurrent state, fast weights, self/ANW state, exact landmark payloads, hashes and Hawkes events. The loader uses PyTorch `weights_only=True` and validates the session format and landmark checksums. Keep these files private to their session; never load untrusted serialized files.

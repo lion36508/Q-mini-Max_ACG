@@ -21,7 +21,8 @@
 - Caller-owned recurrent state, fast weights, protected basis, self-state, ANW workspace, free-energy, homeostasis and neuromodulator state.
 - Recursive self-model, attention schema, calibrated confidence output, four-specialist ANW and continue/answer/abstain policy.
 - Functional interoception and four bounded somatic control proxies; neutral mode is the Stage-1 default.
-- Session-local exact-payload landmark vault, SHA-256 verification, top-8 vector candidate recall and byte-embedding context fusion.
+- Session-local exact-payload landmark vault, SHA-256 verification, top-8 vector candidate recall with elapsed-time decay, byte-embedding context fusion, Power-Law Hawkes event state and analytical OU homeostasis.
+- Versioned SECEState save/resume, CPU-normalized tensor snapshots, vault/Hawkes serialization, SHA-256 validation on restore and atomic local session checkpoints with restricted PyTorch deserialization.
 - Session-local power-law autobiographical event memory and analytical OU time-jump/homeostasis update.
 - JEPA-style predictor, evidence-weighted beliefs, bounded EFE guard and replay rollback utilities.
 - Exact 10M/35M/2.02B ledger factories, 2.02B meta tensor-shape graph and CLI verifier.
@@ -49,6 +50,7 @@
 8. Glyph/audio front-ends consume aligned features. Rasterization, phoneme alignment, ASR and multimodal data builders remain separate.
 9. No SECE 10M/35M/2.02B checkpoint has been trained; no matched Transformer win, 100K context memory-wall result, real energy reduction, AGI or consciousness result is established.
 10. External code/physics/adversarial/lifetime environments and tool adapters are deferred to the later environment phase.
+11. Session checkpoint files are intended for trusted local application state; the loader uses restricted weights-only deserialization and rejects unsupported state schema versions or corrupted landmark payload hashes.
 
 ## CI history
 
