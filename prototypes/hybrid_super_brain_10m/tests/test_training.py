@@ -346,6 +346,8 @@ class TestReproducibleTraining(unittest.TestCase):
         self.assertEqual(summary["training_status"], "experiment_run_completed")
         self.assertFalse(summary["trained_general_assistant"])
         self.assertEqual(summary["global_step"], 2)
+        self.assertGreater(summary["final_test"]["validation_tokens"], 0)
+        self.assertIn("final_test", summary)
         self.assertIn("training_started", result.stdout)
 
     def test_invalid_token_id_and_invalid_json_fail_closed(self):
