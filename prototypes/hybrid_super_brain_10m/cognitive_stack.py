@@ -543,7 +543,7 @@ class FunctionalCognition(nn.Module):
         focused = focused + torch.tanh(self.branch_fusion_gate) * selected_future
 
         counterfactual_loss: Optional[Tensor] = None
-        if self.training and time > 1:
+        if time > 1:
             target_future = working[:, 1:].detach()
             per_branch_error = (
                 branch_candidates[:, :-1] - target_future.unsqueeze(2)
