@@ -5,6 +5,7 @@ and explicit state. Exact memory and arithmetic are separate modules.
 """
 from __future__ import annotations
 from dataclasses import dataclass
+import math
 from typing import Any, Optional, Sequence
 
 import torch
@@ -37,6 +38,7 @@ class HybridConfig:
     anw_specialists: int = 8
     anw_specialist_top_k: int = 2
     anw_max_reasoning_ticks: int = 4
+    anw_prediction_loss_weight: float = 0.1
 
     def validate(self) -> None:
         if self.vocab_size <= 8 or self.d_model <= 0 or self.n_layers <= 0 or self.ffn_dim <= 0:
@@ -55,6 +57,8 @@ class HybridConfig:
             raise ValueError("invalid ANW specialist configuration")
         if not 1 <= self.anw_max_reasoning_ticks <= 4:
             raise ValueError("anw_max_reasoning_ticks must be in [1, 4]")
+        if not math.isfinite(self.anw_prediction_loss_weight) or self.anw_prediction_loss_weight < 0:
+            raise ValueError("anw_prediction_loss_weight must be finite and non-negative")
 
 
 def five_symbol_ste(weight: Tensor, eps: float = 1e-8) -> Tensor:
@@ -223,6 +227,8 @@ class HybridOutput:
     anw_state: Optional[ANWSessionState] = None
     anw_diagnostics: Optional[tuple[Any, ...]] = None
     retrieved_records: Optional[tuple[Any, ...]] = None
+    language_loss: Optional[Tensor] = None
+    prediction_loss: Optional[Tensor] = None
 
 
 class HybridSuperBrain10M(nn.Module):
@@ -301,14 +307,21 @@ class HybridSuperBrain10M(nn.Module):
         next_anw_state = None
         anw_diagnostics = None
         retrieved_records = None
+        prediction_loss = None
         if self.anw is not None:
+            if reasoning_steps > c.anw_max_reasoning_ticks:
+                raise ValueError("reasoning_steps exceeds configured ANW latent tick budget")
             if anw_state is None:
                 anw_state = self.anw.initial_state(
                     input_ids.shape[0], device=x.device, dtype=x.dtype
                 )
             x, next_anw_state, anw_diagnostics, retrieved_records = self.anw.encode_sequence(
-                x, anw_state, episodic_index=episodic_index
+                x, anw_state, episodic_index=episodic_index,
+                latent_ticks=reasoning_steps,
             )
+            prediction_loss = torch.stack(
+                [item.prediction_residual for item in anw_diagnostics], dim=1
+            ).mean()
             # Use each token's post-update workspace/self-state. This preserves
             # causality: no final-sequence workspace is broadcast backwards.
             workspace_trace = torch.stack(
@@ -323,16 +336,20 @@ class HybridSuperBrain10M(nn.Module):
         elif anw_state is not None or episodic_index is not None:
             raise ValueError("anw_state/episodic_index require HybridConfig.enable_anw=True")
         logits = F.linear(self.final_norm(x), self.token_embedding.weight, self.output_bias)
+        language_loss = None
         loss = None
         if labels is not None:
             if labels.shape != input_ids.shape:
                 raise ValueError("labels must have the same shape as input_ids")
             if input_ids.shape[1] < 2:
                 raise ValueError("at least two tokens are required for next-token loss")
-            loss = F.cross_entropy(
+            language_loss = F.cross_entropy(
                 logits[:, :-1, :].contiguous().view(-1, c.vocab_size),
                 labels[:, 1:].contiguous().view(-1),
             )
+            loss = language_loss
+            if prediction_loss is not None:
+                loss = loss + c.anw_prediction_loss_weight * prediction_loss
         return HybridOutput(
             logits=logits, loss=loss,
             past_key_values=tuple(new_cache) if use_cache else None,
@@ -340,4 +357,6 @@ class HybridSuperBrain10M(nn.Module):
             anw_state=next_anw_state,
             anw_diagnostics=anw_diagnostics,
             retrieved_records=retrieved_records,
+            language_loss=language_loss,
+            prediction_loss=prediction_loss,
         )
