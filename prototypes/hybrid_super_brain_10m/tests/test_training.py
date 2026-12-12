@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -256,6 +258,40 @@ class TestReproducibleTraining(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "manifest_sha256 mismatch"):
             other.load_checkpoint(checkpoint)
+
+    def test_training_cli_runs_end_to_end_and_writes_restart_checkpoint(self):
+        model_config_path = self.root / "model.json"
+        train_config_path = self.root / "train.json"
+        model_config_path.write_text(
+            json.dumps(self.config().__dict__), encoding="utf-8"
+        )
+        train_config = self.train_config().__dict__.copy()
+        train_config.update({
+            "max_steps": 2, "eval_every": 1, "save_every": 1,
+        })
+        train_config_path.write_text(
+            json.dumps(train_config), encoding="utf-8"
+        )
+        output_dir = self.root / "training-output"
+        proto_dir = Path(__file__).resolve().parents[1]
+        result = subprocess.run(
+            [
+                sys.executable, str(proto_dir / "train.py"),
+                "--manifest", str(self.manifest_path),
+                "--model-config", str(model_config_path),
+                "--train-config", str(train_config_path),
+                "--output-dir", str(output_dir),
+                "--device", "cpu",
+            ],
+            cwd=proto_dir, check=True, capture_output=True, text=True,
+        )
+        self.assertTrue((output_dir / "last.pt").is_file())
+        self.assertTrue((output_dir / "best.pt").is_file())
+        summary = json.loads((output_dir / "run_summary.json").read_text(encoding="utf-8"))
+        self.assertEqual(summary["training_status"], "experiment_run_completed")
+        self.assertFalse(summary["trained_general_assistant"])
+        self.assertEqual(summary["global_step"], 2)
+        self.assertIn("training_started", result.stdout)
 
     def test_invalid_token_id_and_invalid_json_fail_closed(self):
         bad_path = self.root / "bad.jsonl"
