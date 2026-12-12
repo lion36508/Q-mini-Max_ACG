@@ -219,9 +219,13 @@ class TokenizedJsonlDataset(Dataset[dict[str, Tensor]]):
                 if not raw_line.strip():
                     continue
                 try:
-                    record = json.loads(raw_line.decode("utf-8"))
-                except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-                    raise ValueError(f"invalid UTF-8 JSON on line {line_number}") from exc
+                    decoded_line = raw_line.decode("utf-8")
+                except UnicodeDecodeError as exc:
+                    raise ValueError(f"invalid UTF-8 on line {line_number}") from exc
+                try:
+                    record = json.loads(decoded_line)
+                except json.JSONDecodeError as exc:
+                    raise ValueError(f"invalid JSON on line {line_number}") from exc
                 if not isinstance(record, dict):
                     raise ValueError(f"line {line_number} must contain a JSON object")
                 document_id = record.get("document_id")
