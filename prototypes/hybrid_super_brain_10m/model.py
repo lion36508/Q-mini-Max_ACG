@@ -18,8 +18,10 @@ import torch.nn.functional as F
 
 if __package__:
     from .anw import ANWConfig, ANWCore, ANWSessionState, BoundedEpisodicIndex
+    from .cognitive_stack import CognitiveConfig, CognitiveDiagnostics, CognitiveSessionState, FunctionalCognition
 else:
     from anw import ANWConfig, ANWCore, ANWSessionState, BoundedEpisodicIndex
+    from cognitive_stack import CognitiveConfig, CognitiveDiagnostics, CognitiveSessionState, FunctionalCognition
 
 
 @dataclass(frozen=True)
@@ -47,6 +49,13 @@ class HybridConfig:
     adaptive_depth: bool = False
     refinement_ponder_loss_weight: float = 0.01
     adaptive_halt_threshold: float = 0.95
+    enable_cognitive_stack: bool = False
+    cognitive_max_events: int = 32
+    cognitive_max_actors: int = 4
+    cognitive_fast_rank: int = 4
+    cognitive_branches: int = 4
+    cognitive_loss_weight: float = 0.05
+    cognitive_social_loss_weight: float = 0.05
 
     def validate(self) -> None:
         if self.vocab_size <= 8 or self.d_model <= 0 or self.n_layers <= 0 or self.ffn_dim <= 0:
@@ -78,6 +87,18 @@ class HybridConfig:
             raise ValueError("refinement_ponder_loss_weight must be finite and non-negative")
         if not math.isfinite(self.adaptive_halt_threshold) or not 0.0 < self.adaptive_halt_threshold < 1.0:
             raise ValueError("adaptive_halt_threshold must be within (0, 1)")
+        if not isinstance(self.enable_cognitive_stack, bool):
+            raise ValueError("enable_cognitive_stack must be a boolean")
+        for name in ("cognitive_max_events", "cognitive_max_actors", "cognitive_fast_rank"):
+            value = getattr(self, name)
+            if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
+                raise ValueError(f"{name} must be a positive integer")
+        if not isinstance(self.cognitive_branches, int) or isinstance(self.cognitive_branches, bool) or not 2 <= self.cognitive_branches <= 4:
+            raise ValueError("cognitive_branches must be in [2, 4]")
+        if not math.isfinite(self.cognitive_loss_weight) or self.cognitive_loss_weight < 0:
+            raise ValueError("cognitive_loss_weight must be finite and non-negative")
+        if not math.isfinite(self.cognitive_social_loss_weight) or self.cognitive_social_loss_weight < 0:
+            raise ValueError("cognitive_social_loss_weight must be finite and non-negative")
 
 
 def five_symbol_ste(weight: Tensor, eps: float = 1e-8) -> Tensor:
@@ -316,8 +337,9 @@ class HybridInferenceState:
     anw_state: Optional[ANWSessionState]
     consumed_tokens: int
     config_sha256: str
+    cognitive_state: Optional[CognitiveSessionState] = None
 
-    SCHEMA_VERSION = 1
+    SCHEMA_VERSION = 2
 
     def clone(self) -> "HybridInferenceState":
         return HybridInferenceState(
@@ -328,6 +350,7 @@ class HybridInferenceState:
             None if self.anw_state is None else self.anw_state.clone(),
             int(self.consumed_tokens),
             self.config_sha256,
+            None if self.cognitive_state is None else self.cognitive_state.clone(),
         )
 
     def validate(self, config: HybridConfig) -> None:
@@ -369,6 +392,27 @@ class HybridInferenceState:
                     raise ValueError("GQA cache contains non-finite values")
         elif self.consumed_tokens:
             raise ValueError("inference state has consumed tokens but no GQA cache")
+
+        cognitive = self.cognitive_state
+        if config.enable_cognitive_stack:
+            if cognitive is None:
+                if self.consumed_tokens:
+                    raise ValueError("cognitive-enabled inference state is missing its cognitive state")
+            else:
+                cognitive.validate(
+                    CognitiveConfig(
+                        d_model=config.d_model,
+                        max_events=config.cognitive_max_events,
+                        max_actors=config.cognitive_max_actors,
+                        fast_rank=config.cognitive_fast_rank,
+                        counterfactual_branches=config.cognitive_branches,
+                    ),
+                    batch_size=batch_size,
+                )
+                if batch_size is not None and cognitive.homeostasis.shape[0] != batch_size:
+                    raise ValueError("GQA and cognitive cache batch sizes do not match")
+        elif cognitive is not None:
+            raise ValueError("cognitive state provided for a model with cognitive stack disabled")
 
         state = self.anw_state
         if not config.enable_anw:
@@ -439,6 +483,10 @@ class HybridInferenceState:
                 for key, value in self.past_key_values
             ],
             "anw_state": anw_payload,
+            "cognitive_state": (
+                None if self.cognitive_state is None
+                else self.cognitive_state.tensor_payload()
+            ),
         }
         try:
             torch.save(payload, temporary)
@@ -467,10 +515,33 @@ class HybridInferenceState:
     ) -> "HybridInferenceState":
         config.validate()
         payload = torch.load(path, map_location=map_location, weights_only=True)
-        if not isinstance(payload, dict) or payload.get("schema_version") != cls.SCHEMA_VERSION:
+        if not isinstance(payload, dict):
             raise ValueError("unsupported or malformed hybrid inference-state bundle")
-        if payload.get("config_sha256") != _hybrid_config_fingerprint(config):
-            raise ValueError("inference state model configuration fingerprint mismatch")
+        schema_version = payload.get("schema_version")
+        if schema_version not in (1, cls.SCHEMA_VERSION):
+            raise ValueError("unsupported or malformed hybrid inference-state bundle")
+        expected_fingerprint = _hybrid_config_fingerprint(config)
+        saved_fingerprint = payload.get("config_sha256")
+        if saved_fingerprint != expected_fingerprint:
+            # Schema-1 bundles predate cognitive settings in HybridConfig. Allow
+            # migration only when all new capabilities remain disabled.
+            legacy_config = asdict(config)
+            for key in (
+                "enable_cognitive_stack", "cognitive_max_events",
+                "cognitive_max_actors", "cognitive_fast_rank",
+                "cognitive_branches", "cognitive_loss_weight",
+                "cognitive_social_loss_weight",
+            ):
+                legacy_config.pop(key, None)
+            legacy_payload = json.dumps(
+                legacy_config, sort_keys=True, separators=(",", ":"), allow_nan=False
+            )
+            legacy_fingerprint = hashlib.sha256(legacy_payload.encode("utf-8")).hexdigest()
+            if (
+                schema_version != 1 or config.enable_cognitive_stack
+                or saved_fingerprint != legacy_fingerprint
+            ):
+                raise ValueError("inference state model configuration fingerprint mismatch")
         raw_cache = payload.get("past_key_values")
         if raw_cache is not None and not isinstance(raw_cache, (tuple, list)):
             raise ValueError("GQA inference cache must be a sequence of key/value pairs")
@@ -499,6 +570,11 @@ class HybridInferenceState:
                 attention_key_cache=raw_anw.get("attention_key_cache"),
                 attention_value_cache=raw_anw.get("attention_value_cache"),
             )
+        raw_cognitive = payload.get("cognitive_state")
+        cognitive_state = (
+            None if raw_cognitive is None
+            else CognitiveSessionState.from_payload(raw_cognitive)
+        )
         consumed = payload.get("consumed_tokens")
         if not isinstance(consumed, int) or isinstance(consumed, bool):
             raise ValueError("inference-state consumed_tokens is invalid")
@@ -506,7 +582,8 @@ class HybridInferenceState:
             past_key_values=cache,
             anw_state=anw_state,
             consumed_tokens=consumed,
-            config_sha256=payload["config_sha256"],
+            config_sha256=expected_fingerprint,
+            cognitive_state=cognitive_state,
         )
         state.validate(config)
         return state
@@ -529,6 +606,10 @@ class HybridOutput:
     ponder_loss: Optional[Tensor] = None
     expected_refinement_steps: Optional[Tensor] = None
     refinement_steps_executed: Optional[int] = None
+    cognitive_state: Optional[CognitiveSessionState] = None
+    cognitive_diagnostics: Optional[CognitiveDiagnostics] = None
+    cognitive_loss: Optional[Tensor] = None
+    social_prediction_loss: Optional[Tensor] = None
     inference_state: Optional[HybridInferenceState] = None
 
 
@@ -547,6 +628,15 @@ class HybridSuperBrain10M(nn.Module):
         self.anw: Optional[ANWCore] = None
         self.anw_fusion: Optional[nn.Module] = None
         self.anw_gate: Optional[nn.Module] = None
+        self.cognitive: Optional[FunctionalCognition] = None
+        if c.enable_cognitive_stack:
+            self.cognitive = FunctionalCognition(CognitiveConfig(
+                d_model=c.d_model,
+                max_events=c.cognitive_max_events,
+                max_actors=c.cognitive_max_actors,
+                fast_rank=c.cognitive_fast_rank,
+                counterfactual_branches=c.cognitive_branches,
+            ))
         if c.enable_anw:
             self.anw = ANWCore(ANWConfig(
                 d_model=c.d_model,
@@ -581,20 +671,34 @@ class HybridSuperBrain10M(nn.Module):
         episodic_index: Optional[BoundedEpisodicIndex] = None,
         inference_state: Optional[HybridInferenceState] = None,
         confidence_targets: Optional[Tensor] = None,
+        cognitive_state: Optional[CognitiveSessionState] = None,
+        coherence_conflict: Optional[Tensor] = None,
+        social_observations: Optional[Tensor] = None,
+        social_actor_mask: Optional[Tensor] = None,
+        predicted_outcome: Optional[Tensor] = None,
+        observed_outcome: Optional[Tensor] = None,
+        cognitive_rest_ticks: int = 0,
     ) -> HybridOutput:
         if input_ids.ndim != 2 or input_ids.dtype not in (torch.int32, torch.int64):
             raise ValueError("input_ids must be an integer tensor with shape [batch, time]")
         if input_ids.numel() == 0:
             raise ValueError("input_ids cannot be empty")
+        if (
+            not isinstance(cognitive_rest_ticks, int)
+            or isinstance(cognitive_rest_ticks, bool)
+            or not 0 <= cognitive_rest_ticks <= 1_000_000
+        ):
+            raise ValueError("cognitive_rest_ticks must be an integer in [0, 1000000]")
         c = self.config
         if inference_state is not None:
             if not use_cache:
                 raise ValueError("inference_state requires use_cache=True")
-            if past_key_values is not None or anw_state is not None:
+            if past_key_values is not None or anw_state is not None or cognitive_state is not None:
                 raise ValueError("pass inference_state or separate cache/state arguments, not both")
             inference_state.validate(c)
             past_key_values = inference_state.past_key_values
             anw_state = inference_state.anw_state
+            cognitive_state = inference_state.cognitive_state
         old_cache = tuple(past_key_values or ())
         if old_cache and len(old_cache) != len(self.layers):
             raise ValueError("past_key_values length must match number of layers")
@@ -665,6 +769,51 @@ class HybridSuperBrain10M(nn.Module):
             raise ValueError(
                 "anw_state/episodic_index/confidence_targets require HybridConfig.enable_anw=True"
             )
+
+        next_cognitive_state = None
+        cognitive_diagnostics = None
+        cognitive_loss = None
+        social_prediction_loss = None
+        if self.cognitive is not None:
+            cognitive_config = self.cognitive.config
+            if cognitive_state is None:
+                cognitive_state = self.cognitive.initial_state(
+                    input_ids.shape[0], device=x.device, dtype=x.dtype
+                )
+            valid_cognitive_targets = None
+            if labels is not None:
+                if labels.shape != input_ids.shape:
+                    raise ValueError("labels must have the same shape as input_ids")
+                valid_cognitive_targets = labels[:, 1:] != -100
+            x, next_cognitive_state, cognitive_diagnostics = self.cognitive(
+                x,
+                cognitive_state,
+                prediction_residuals=prediction_residuals,
+                coherence_conflict=coherence_conflict,
+                social_observations=social_observations,
+                social_actor_mask=social_actor_mask,
+                predicted_outcome=predicted_outcome,
+                observed_outcome=observed_outcome,
+                valid_next_token_mask=valid_cognitive_targets,
+                reasoning_ticks=reasoning_steps,
+                rest_ticks=cognitive_rest_ticks,
+            )
+            social_prediction_loss = cognitive_diagnostics.social_prediction_loss
+            loss_terms = []
+            if cognitive_diagnostics.counterfactual_loss is not None:
+                loss_terms.append(cognitive_diagnostics.counterfactual_loss)
+            if social_prediction_loss is not None:
+                loss_terms.append(c.cognitive_social_loss_weight * social_prediction_loss)
+            if loss_terms:
+                cognitive_loss = sum(loss_terms[1:], loss_terms[0])
+        elif any(value is not None for value in (
+            cognitive_state, coherence_conflict, social_observations,
+            social_actor_mask, predicted_outcome, observed_outcome,
+        )) or cognitive_rest_ticks != 0:
+            raise ValueError(
+                "cognitive inputs require HybridConfig.enable_cognitive_stack=True"
+            )
+
         logits = F.linear(self.final_norm(x), self.token_embedding.weight, self.output_bias)
         language_loss = None
         loss = None
@@ -683,6 +832,8 @@ class HybridSuperBrain10M(nn.Module):
                 labels[:, 1:].contiguous().view(-1),
             )
             loss = language_loss
+            if cognitive_loss is not None:
+                loss = loss + c.cognitive_loss_weight * cognitive_loss
             if ponder_loss is not None:
                 if expected_refinement_steps is None:
                     raise RuntimeError("adaptive ponder loss is missing its expected-depth trace")
@@ -734,6 +885,7 @@ class HybridSuperBrain10M(nn.Module):
                 past_key_values=tuple(new_cache),
                 anw_state=next_anw_state,
                 consumed_tokens=past_len + input_ids.shape[1],
+                cognitive_state=next_cognitive_state,
                 config_sha256=_hybrid_config_fingerprint(c),
             )
             next_inference_state.validate(c)
@@ -752,5 +904,9 @@ class HybridSuperBrain10M(nn.Module):
             ponder_loss=ponder_loss,
             expected_refinement_steps=expected_refinement_steps,
             refinement_steps_executed=refinement_steps_executed,
+            cognitive_state=next_cognitive_state,
+            cognitive_diagnostics=cognitive_diagnostics,
+            cognitive_loss=cognitive_loss,
+            social_prediction_loss=social_prediction_loss,
             inference_state=next_inference_state,
         )
