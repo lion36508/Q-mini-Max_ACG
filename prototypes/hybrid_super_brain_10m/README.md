@@ -18,6 +18,7 @@
 - Optional single-model fusion: set `HybridConfig(enable_anw=True, ...)` to place ANW inside the same `HybridSuperBrain10M` forward path, sharing the token embedding and language-model output head. Per-token workspace/self-state traces are fused at the matching token position to preserve causal isolation; no second dialogue agent is introduced.
 - Bounded latent ticks: `reasoning_steps` controls both shared-weight refinement and the ANW workspace update count (subject to `anw_max_reasoning_ticks`). With ANW enabled, training adds `anw_prediction_loss_weight × mean(prediction_residual)` to next-token cross-entropy; the component losses are exposed separately in `HybridOutput`.
 - CPU tests for causal isolation, cache equivalence, state persistence/isolation, episodic immutability, calibration gates, finite gradients and arithmetic.
+- Reproducible prototype training engine with manifest/tokenizer/data hashes, license and privacy provenance, disjoint document-level train/validation checks, deterministic batching, gradient accumulation, validation metrics and strict atomic full-state checkpoints.
 
 ## Default size
 
@@ -52,7 +53,7 @@ python smoke_test.py --device auto
 python benchmark.py --device auto --batch-size 1 --seq-len 128 --warmup 3 --steps 10
 ```
 
-Colab notebook: [Hybrid-Super-Brain-10M-Smoke-Test.ipynb](colab/Hybrid-Super-Brain-10M-Smoke-Test.ipynb). Select GPU runtime for accelerator profiling; CPU works for correctness tests.
+Colab notebooks: [CPU/GPU smoke test](colab/Hybrid-Super-Brain-10M-Smoke-Test.ipynb) and [Drive-backed training with checkpoint resume](colab/Hybrid-Super-Brain-10M-ANW-Training.ipynb). Select a GPU runtime for training and provide a reviewed data bundle as specified in [DATA_FORMAT.md](DATA_FORMAT.md). Hosted Colab GPU training has not yet been executed.
 
 ## Limits
 
