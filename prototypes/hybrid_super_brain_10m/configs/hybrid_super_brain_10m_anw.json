@@ -1,0 +1,21 @@
+{
+  "vocab_size": 6144,
+  "d_model": 384,
+  "n_layers": 6,
+  "n_heads": 6,
+  "n_kv_heads": 2,
+  "ffn_dim": 768,
+  "max_seq_len": 1024,
+  "dropout": 0,
+  "refinement_dim": 128,
+  "max_reasoning_steps": 4,
+  "five_symbol": false,
+  "rope_theta": 10000,
+  "enable_anw": true,
+  "anw_local_window": 128,
+  "anw_workspace_slots": 4,
+  "anw_specialists": 8,
+  "anw_specialist_top_k": 2,
+  "anw_max_reasoning_ticks": 4,
+  "anw_prediction_loss_weight": 0.1
+}
