@@ -597,7 +597,14 @@ class PrototypeTrainer:
                 confidence_batches += 1
             expected_depth = getattr(output, "expected_refinement_steps", None)
             if expected_depth is not None:
-                expected_refinement_steps += float(expected_depth.detach().float().mean().cpu()) * weight
+                depth_targets = expected_depth[:, :-1]
+                depth_mask = batch["labels"][:, 1:] != IGNORE_INDEX
+                if depth_targets.shape != depth_mask.shape:
+                    raise RuntimeError("expected refinement-depth trace is not token-aligned")
+                depth_mean = (
+                    depth_targets * depth_mask.to(depth_targets.dtype)
+                ).sum() / depth_mask.sum().to(depth_targets.dtype)
+                expected_refinement_steps += float(depth_mean.detach().float().cpu()) * weight
             executed_depth = getattr(output, "refinement_steps_executed", None)
             if isinstance(executed_depth, int):
                 max_refinement_steps_executed = max(max_refinement_steps_executed, executed_depth)
@@ -681,7 +688,14 @@ class PrototypeTrainer:
                     confidence_batches += 1
                 expected_depth = getattr(output, "expected_refinement_steps", None)
                 if expected_depth is not None:
-                    total_refinement_steps += float(expected_depth.detach().float().mean().cpu()) * targets
+                    depth_targets = expected_depth[:, :-1]
+                    depth_mask = batch["labels"][:, 1:] != IGNORE_INDEX
+                    if depth_targets.shape != depth_mask.shape:
+                        raise RuntimeError("validation refinement-depth trace is not token-aligned")
+                    depth_sum = (
+                        depth_targets * depth_mask.to(depth_targets.dtype)
+                    ).sum()
+                    total_refinement_steps += float(depth_sum.detach().float().cpu())
                 executed_depth = getattr(output, "refinement_steps_executed", None)
                 if isinstance(executed_depth, int):
                     max_refinement_steps_executed = max(max_refinement_steps_executed, executed_depth)
