@@ -188,7 +188,7 @@ class TestHybridSuperBrain(unittest.TestCase):
         ids = torch.randint(0, model.config.vocab_size, (1, 5))
         with self.assertRaisesRegex(ValueError, "sequence_length - 1"):
             model(ids, labels=ids, confidence_targets=torch.ones(1, 5))
-        with self.assertRaisesRegex(ValueError, r"must be in \\[0, 1\\]"):
+        with self.assertRaisesRegex(ValueError, r"must be in \[0, 1\]"):
             model(ids, labels=ids, confidence_targets=torch.full((1, 4), 2.0))
         with self.assertRaisesRegex(ValueError, "require labels"):
             model(ids, confidence_targets=torch.ones(1, 4))
