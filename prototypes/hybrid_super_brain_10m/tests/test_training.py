@@ -285,6 +285,7 @@ class TestReproducibleTraining(unittest.TestCase):
         )
         batcher_a = StatefulBatcher(self.train, batch_size=2, seed=seed)
         trainer_a.train_step(batcher_a)
+        trainer_a.best_validation_loss = 0.7654321
         checkpoint = self.root / "last.pt"
         trainer_a.save_checkpoint(checkpoint, batcher=batcher_a)
 
@@ -302,6 +303,7 @@ class TestReproducibleTraining(unittest.TestCase):
         )
         batcher_b = StatefulBatcher(self.train, batch_size=2, seed=999)
         trainer_b.load_checkpoint(checkpoint, batcher=batcher_b)
+        self.assertAlmostEqual(trainer_b.best_validation_loss, 0.7654321, places=7)
         actual_metrics = trainer_b.train_step(batcher_b)
         self.assertEqual(trainer_b.global_step, trainer_a.global_step)
         self.assertAlmostEqual(expected_metrics["loss"], actual_metrics["loss"], places=7)
@@ -410,6 +412,35 @@ class TestReproducibleTraining(unittest.TestCase):
         self.assertFalse(summary["trained_general_assistant"])
         self.assertEqual(summary["global_step"], 2)
         self.assertIn("training_started", result.stdout)
+
+        # A zero-step resume must preserve the best validation metric instead
+        # of resetting it to infinity and overwriting best.pt unconditionally.
+        best_before_resume = summary["best_validation_loss_seen"]
+        resumed = subprocess.run(
+            [
+                sys.executable, str(proto_dir / "train.py"),
+                "--manifest", str(self.manifest_path),
+                "--model-config", str(model_config_path),
+                "--train-config", str(train_config_path),
+                "--output-dir", str(output_dir),
+                "--device", "cpu",
+                "--resume-from", str(output_dir / "last.pt"),
+            ],
+            cwd=proto_dir, check=False, capture_output=True, text=True,
+        )
+        self.assertEqual(
+            resumed.returncode, 0,
+            msg=f"resume CLI failed\\nSTDOUT:\\n{resumed.stdout}\\nSTDERR:\\n{resumed.stderr}",
+        )
+        resumed_summary = json.loads(
+            (output_dir / "run_summary.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(resumed_summary["global_step"], 2)
+        self.assertAlmostEqual(
+            resumed_summary["best_validation_loss_seen"],
+            best_before_resume,
+            places=7,
+        )
 
     def test_invalid_token_id_and_invalid_json_fail_closed(self):
         bad_path = self.root / "bad.jsonl"
