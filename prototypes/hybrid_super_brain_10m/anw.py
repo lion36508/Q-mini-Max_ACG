@@ -407,6 +407,7 @@ class ANWCore(nn.Module):
         *,
         episodic_index: Optional["BoundedEpisodicIndex"] = None,
         retrieval_top_k: int = 4,
+        latent_ticks: int = 1,
     ) -> tuple[Tensor, ANWSessionState, tuple[TickDiagnostics, ...], tuple[Any, ...]]:
         """Run local causal attention, then process tokens in temporal order.
 
@@ -420,6 +421,8 @@ class ANWCore(nn.Module):
             raise ValueError("sequence length must be non-zero")
         if sequence.shape[0] != state.workspace.shape[0]:
             raise ValueError("sequence and session state batch sizes differ")
+        if not 1 <= latent_ticks <= self.config.max_latent_ticks:
+            raise ValueError("latent_ticks must be within ANWConfig.max_latent_ticks")
         past = None
         if state.attention_key_cache is not None:
             past = (state.attention_key_cache, state.attention_value_cache)
@@ -437,10 +440,22 @@ class ANWCore(nn.Module):
                     token_state, top_k=retrieval_top_k
                 )
                 retrieved.append(matches)
-            current_state, diagnostic = self.forward_tick(
-                token_state, current_state, memory_context=memory_context
-            )
-            diagnostics.append(diagnostic)
+            tick_residuals: list[Tensor] = []
+            diagnostic = None
+            for _ in range(latent_ticks):
+                current_state, diagnostic = self.forward_tick(
+                    token_state, current_state, memory_context=memory_context
+                )
+                tick_residuals.append(diagnostic.prediction_residual)
+            # Preserve the final per-token state while supervising the mean
+            # predictive residual across every bounded latent tick.
+            diagnostics.append(TickDiagnostics(
+                torch.stack(tick_residuals, dim=0).mean(dim=0),
+                diagnostic.workspace_delta,
+                diagnostic.selected_specialists,
+                diagnostic.workspace_summary,
+                diagnostic.self_state,
+            ))
         current_state = ANWSessionState(
             workspace=current_state.workspace,
             self_state=current_state.self_state,
