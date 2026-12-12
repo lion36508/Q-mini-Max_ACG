@@ -11,6 +11,7 @@ from dataclasses import asdict, dataclass
 import hashlib
 import json
 import math
+from datetime import date
 import os
 from pathlib import Path
 import random
@@ -58,6 +59,14 @@ class DataManifest:
     path: Path
     vocab_size: int
     pad_token_id: int
+    dataset_name: str
+    dataset_source: str
+    dataset_revision: str
+    dataset_license: str
+    retrieval_date: str
+    privacy_review: str
+    split_method: str
+    tokenizer_path: Path
     tokenizer_sha256: str
     train_path: Path
     train_sha256: str
@@ -78,9 +87,45 @@ class DataManifest:
             raise ValueError("manifest vocab_size must be an integer greater than 8")
         if not isinstance(pad_token_id, int) or not 0 <= pad_token_id < vocab_size:
             raise ValueError("manifest pad_token_id is outside the vocabulary")
-        tokenizer_hash = raw.get("tokenizer_sha256")
+        dataset = raw.get("dataset")
+        if not isinstance(dataset, dict):
+            raise ValueError("manifest dataset provenance section is missing")
+        required_text = {
+            "name": "dataset_name",
+            "source": "dataset_source",
+            "revision": "dataset_revision",
+            "license": "dataset_license",
+            "retrieval_date": "retrieval_date",
+            "privacy_review": "privacy_review",
+            "split_method": "split_method",
+        }
+        provenance: dict[str, str] = {}
+        for source_key, target_key in required_text.items():
+            value = dataset.get(source_key)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"manifest dataset.{source_key} must be a non-empty string")
+            provenance[target_key] = value.strip()
+        if provenance["dataset_license"].casefold() in ("unknown", "none", "unspecified"):
+            raise ValueError("dataset license must be identified before training")
+        try:
+            date.fromisoformat(provenance["retrieval_date"][:10])
+        except ValueError as exc:
+            raise ValueError("dataset retrieval_date must begin with an ISO date") from exc
+
+        tokenizer = raw.get("tokenizer")
+        if not isinstance(tokenizer, dict):
+            raise ValueError("manifest tokenizer section is missing")
+        tokenizer_relative = tokenizer.get("path")
+        tokenizer_hash = tokenizer.get("sha256")
+        if not isinstance(tokenizer_relative, str) or not tokenizer_relative.strip():
+            raise ValueError("manifest tokenizer.path is invalid")
         if not isinstance(tokenizer_hash, str) or not _SHA256_RE.fullmatch(tokenizer_hash):
-            raise ValueError("manifest tokenizer_sha256 must be a lowercase SHA-256")
+            raise ValueError("manifest tokenizer.sha256 must be a lowercase SHA-256")
+        tokenizer_path = (manifest_path.parent / tokenizer_relative).resolve()
+        if not tokenizer_path.is_file():
+            raise FileNotFoundError(f"tokenizer file does not exist: {tokenizer_path}")
+        if verify_files and sha256_file(tokenizer_path) != tokenizer_hash:
+            raise ValueError("tokenizer file SHA-256 does not match manifest")
         files = raw.get("files")
         if not isinstance(files, dict):
             raise ValueError("manifest files section is missing")
@@ -108,6 +153,14 @@ class DataManifest:
             path=manifest_path,
             vocab_size=vocab_size,
             pad_token_id=pad_token_id,
+            dataset_name=provenance["dataset_name"],
+            dataset_source=provenance["dataset_source"],
+            dataset_revision=provenance["dataset_revision"],
+            dataset_license=provenance["dataset_license"],
+            retrieval_date=provenance["retrieval_date"],
+            privacy_review=provenance["privacy_review"],
+            split_method=provenance["split_method"],
+            tokenizer_path=tokenizer_path,
             tokenizer_sha256=tokenizer_hash,
             train_path=resolved["train"][0],
             train_sha256=resolved["train"][1],
@@ -144,6 +197,7 @@ class TokenizedJsonlDataset(Dataset[dict[str, Tensor]]):
         self.file_sha256 = sha256_file(self.path)
         self.examples: list[tuple[Tensor, Tensor]] = []
         self.document_count = 0
+        self.document_ids: set[str] = set()
 
         with self.path.open("r", encoding="utf-8") as handle:
             for line_number, line in enumerate(handle, start=1):
@@ -155,6 +209,12 @@ class TokenizedJsonlDataset(Dataset[dict[str, Tensor]]):
                     raise ValueError(f"invalid JSON on line {line_number}") from exc
                 if not isinstance(record, dict):
                     raise ValueError(f"line {line_number} must contain a JSON object")
+                document_id = record.get("document_id")
+                if not isinstance(document_id, str) or not document_id.strip():
+                    raise ValueError(f"line {line_number} requires a non-empty document_id")
+                if document_id in self.document_ids:
+                    raise ValueError(f"duplicate document_id on line {line_number}")
+                self.document_ids.add(document_id)
                 token_ids = record.get("token_ids")
                 if not isinstance(token_ids, list):
                     raise ValueError(f"line {line_number} is missing token_ids list")
@@ -572,4 +632,9 @@ def build_datasets(manifest: DataManifest, block_size: int) -> tuple[TokenizedJs
         manifest.validation_path, block_size=block_size,
         vocab_size=manifest.vocab_size, pad_token_id=manifest.pad_token_id,
     )
+    overlap = train.document_ids.intersection(validation.document_ids)
+    if overlap:
+        raise ValueError(
+            f"train/validation document leakage detected ({len(overlap)} overlapping IDs)"
+        )
     return train, validation
