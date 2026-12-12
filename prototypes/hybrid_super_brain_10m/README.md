@@ -43,6 +43,56 @@ mathematical correctness oracle, not a trained PLCA brain or a hardware-energy
 demonstration. See `../../docs/PLCA_RESEARCH_SPEC.md` for the equations,
 assumptions, limits and integration gates.
 
+## Functional cognition layers (opt-in)
+
+The experimental five-level stack is enabled only with
+`HybridConfig(enable_cognitive_stack=True)`. It extends the same language-model
+forward path; it does not introduce a second conversational agent.
+
+| Functional layer | Runtime mechanism | Observable / testable signal |
+|---|---|---|
+| Homeostatic regulation | Normalized energy-budget proxy, cumulative prediction surprise, memory-conflict/coherence input and novelty/curiosity EMA | Four state variables, signed control-valence proxy and four unmet-need drives |
+| Autobiographical continuity | Per-session latent identity vector plus a bounded chronological ring of derived event vectors and valence | Identity drift, event count, event ring and save/resume continuity |
+| Counterfactual imagination | Two to four learned latent transition branches, predicted value/risk selection and detached next-latent self-supervision | Branch scores, selected branch and counterfactual auxiliary loss |
+| Meta-attention | Causal salience accumulator, entropy/concentration estimate, persistent focus schema and focus-release trigger for sticky attention | Per-token attention entropy and attention-stuck score |
+| Social / embodied loop | Explicit per-actor observation slots, recurrent belief vectors, next-observation prediction loss and explicit predicted-vs-observed outcome feedback for bounded session-local low-rank fast weights | Actor-specific belief state, social prediction loss, fast-weight update count and reversible session snapshot |
+
+### How the loop is supplied
+
+The caller may also supply `cognitive_rest_ticks` when the external scheduler
+has explicitly granted idle/recovery ticks. Each rest tick replenishes one
+`energy_cost_per_tick` unit, capped at the normalized energy ceiling, before
+the current input consumes its compute ticks. This is a deterministic budget
+accounting input, not elapsed wall-clock time or an autonomous sleep loop.
+The model never invents an external sensor reading or executes an action by itself.
+The caller supplies `social_observations` as `[batch, actors, d_model]` embeddings
+with a stable actor-slot mapping, and may supply `predicted_outcome` plus
+`observed_outcome` as `[batch, d_model]` feedback. The social-belief path has a separate self-supervised next-observation/reconstruction objective, exposed as `social_prediction_loss` and weighted by `cognitive_social_loss_weight`; this learns to track supplied actor embeddings, not to infer private mental states. Social observations are treated as current chunk-boundary inputs: their context/fusion touches only the final token of that chunk, preserving earlier causal logits. The session state carries actor beliefs across chunks. The training CLI reports counterfactual and social losses separately from language NLL/perplexity. Fast-weight updates are committed
+to the returned session state only after the current forward pass; the caller can
+retain a cloned pre-update state to roll them back. No terminal, robot, network or
+other actuator is invoked by this module. Actor slot ownership and session-state isolation remain the host application's responsibility.
+
+The autobiographical ring stores derived latent summaries, not canonical source
+facts. Exact source text and provenance remain in the immutable episodic-memory
+store. Treat every `CognitiveSessionState` as private to one caller/session; do not share it between concurrent users. Persistent attention sufficient statistics make chunked inference match one-shot processing, while event and fast-weight rings remain session-local. The energy variable is a normalized compute-budget proxy, not a watt meter
+or biological metabolism. The valence value is a control signal, not a measurement
+of pleasure, pain or felt experience. Curiosity is currently a novelty proxy; its
+relationship to useful information gain must be evaluated with real held-out tasks.
+
+For a combined experiment, use
+`configs/hybrid_super_brain_10m_cognitive.json` and
+`configs/train_gpu_cognitive.json`. The model can also be tested with CPU fixtures. The synthetic unit fixtures validate mechanics only; they are not an environment-learning experiment and must not be used to claim autonomous behaviour.
+This configuration enables ANW, ACT and the cognition stack, and may consume more
+compute than the fixed-depth baseline. Measure memory, latency, energy and task
+quality independently before considering it a default.
+
+**Scientific boundary:** these are operational proxies for homeostatic control,
+self-history, latent simulation, attention monitoring and social-state tracking.
+They do not establish sentience, phenomenal consciousness or qualia. The counterfactual
+value/risk heads, curiosity policy, social beliefs and fast plasticity require training
+and ablation against external outcomes. Heartbeat/replay remains scheduler-triggered
+and bounded; there is no always-running background process.
+
 ## Default size
 
 Default language-model configuration: **10,144,645 trainable parameters** (generated by the executable model). ANW is an additional research module and its parameter count must be included separately when instantiated. The exact memory bank and ALU are external components, not neural parameters.
