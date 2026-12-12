@@ -108,6 +108,19 @@ class TestHybridSuperBrain(unittest.TestCase):
             self.assertTrue(torch.isfinite(parameter.grad).all())
         self.assertGreater(float(model.parameter_count()), 0)
 
+    def test_integrated_social_observation_cannot_change_earlier_logits(self):
+        torch.manual_seed(803)
+        model = HybridSuperBrain10M(self._cognitive_config()).eval()
+        ids = torch.randint(0, model.config.vocab_size, (1, 9))
+        social_a = torch.randn(1, 2, model.config.d_model)
+        social_b = social_a + 4.0
+        with torch.inference_mode():
+            out_a = model(ids, social_observations=social_a).logits
+            out_b = model(ids, social_observations=social_b).logits
+        self.assertTrue(torch.allclose(
+            out_a[:, :-1], out_b[:, :-1], atol=1e-5, rtol=1e-5
+        ))
+
     def test_cognitive_session_state_roundtrip_resumes_with_gqa_and_anw(self):
         torch.manual_seed(802)
         model = HybridSuperBrain10M(self._cognitive_config()).eval()
