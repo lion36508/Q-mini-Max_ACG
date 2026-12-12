@@ -250,7 +250,11 @@ class FunctionalCognition(nn.Module):
         self.valence_projection = nn.Linear(4, d, bias=False)
         self.valence_gate = nn.Parameter(torch.zeros(()))
         self.social_encoder = nn.Linear(d, d)
-        self.social_predictor = nn.Sequential(nn.Linear(d, d), nn.Tanh(), nn.Linear(d, d))
+        # The prior actor slot is zero for a newly observed actor. Include the
+        # current shared context so the predictor has a learning signal at t=0.
+        self.social_predictor = nn.Sequential(
+            nn.Linear(2 * d, d), nn.Tanh(), nn.Linear(d, d)
+        )
         self.social_cell = nn.GRUCell(d, d)
         self.social_projection = nn.Linear(d, d, bias=False)
         self.social_gate = nn.Parameter(torch.zeros(()))
@@ -268,8 +272,11 @@ class FunctionalCognition(nn.Module):
         state: CognitiveSessionState,
         observations: Optional[Tensor],
         actor_mask: Optional[Tensor],
+        context: Tensor,
     ) -> tuple[Tensor, Tensor, Optional[Tensor]]:
         batch = state.actor_beliefs.shape[0]
+        if context.shape != (batch, self.config.d_model):
+            raise ValueError("social context must have shape [batch, d_model]")
         actor_count = 0
         mask = None
         if observations is not None:
@@ -300,7 +307,9 @@ class FunctionalCognition(nn.Module):
                 encoded = torch.tanh(self.social_encoder(observations[:, actor]))
                 updated = self.social_cell(encoded, previous)
                 actor_mask_column = mask[:, actor]
-                predicted_observation = self.social_predictor(previous)
+                predicted_observation = self.social_predictor(
+                    torch.cat((previous, context), dim=-1)
+                )
                 prediction_error = F.smooth_l1_loss(
                     predicted_observation, encoded.detach(), reduction="none"
                 ).mean(dim=-1)
@@ -383,8 +392,9 @@ class FunctionalCognition(nn.Module):
             ):
                 raise ValueError("outcome feedback tensors must be finite and share the model device")
 
+        social_context = hidden[:, -1]
         actor_beliefs, actor_active, social_prediction_loss = self._update_social(
-            state, social_observations, social_actor_mask
+            state, social_observations, social_actor_mask, social_context
         )
         actor_weights = actor_active.to(actor_beliefs.dtype)
         social_summary = (
@@ -397,7 +407,14 @@ class FunctionalCognition(nn.Module):
         fast_delta = torch.matmul(torch.matmul(hidden, state.fast_left), state.fast_right)
         working = hidden + torch.tanh(self.fast_gain) * fast_delta
         if social_observations is not None:
-            working = working + torch.tanh(self.social_gate) * self.social_projection(social_summary).unsqueeze(1)
+            social_injection = torch.tanh(self.social_gate) * self.social_projection(social_summary)
+            # Supplied actor observations describe the current end of this
+            # chunk. Inject them only at its final token so earlier causal
+            # positions cannot see a later external observation.
+            working = torch.cat((
+                working[:, :-1],
+                working[:, -1:] + social_injection.unsqueeze(1),
+            ), dim=1)
 
         homeostasis = state.homeostasis.float()
         energy, surprise, coherence, curiosity = (
