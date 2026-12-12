@@ -89,7 +89,7 @@ class TestHybridSuperBrain(unittest.TestCase):
         model = HybridSuperBrain10M(self._integrated_config()).eval()
         ids = torch.randint(0, model.config.vocab_size, (2, 11))
         with torch.inference_mode():
-            full = model(ids).logits
+            full = model(ids, reasoning_steps=2).logits
             prefix = model(ids[:, :7], use_cache=True, reasoning_steps=2)
         self.assertIsNotNone(prefix.inference_state)
         self.assertEqual(prefix.inference_state.consumed_tokens, 7)
