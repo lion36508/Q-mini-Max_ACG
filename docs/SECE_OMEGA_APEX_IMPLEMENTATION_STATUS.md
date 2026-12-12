@@ -11,6 +11,7 @@
 - Raw UTF-8 byte embedding with static four-byte patches and within-patch entropy/surprisal weighting.
 - Optional 16×16 glyph raster, aligned acoustic-feature and typed-AST graph encoders.
 - Dual-form damped wave path: 64-position chunked causal GEMM training form, FFT reference and constant-state recurrent inference form.
+- Quantization-aware linear layers: all forward-called SECE Linear modules are converted to STE-capable five-symbol layers; Stage-1 trainer anneals full-precision weights to the codebook across the first 10% of steps.
 - Three-fast / one-cognitive-fusion schedule, with emergency local GQA layers independently gated.
 - Per-layer key/value transforms around explicit caller-owned session fast weights.
 - FP32 Cholesky plasticity, session-specific protected subspace and integrity-triggered write freeze.

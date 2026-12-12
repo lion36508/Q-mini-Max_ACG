@@ -26,6 +26,7 @@ from .workspace.hawkes_memory import PowerLawHawkesMemory,MemoryEvent
 from .workspace.homeostasis import ou_time_jump
 from .workspace.world_curiosity import PredictiveWorldModel
 from .workspace.tom_friend import update_hypothesis_beliefs
+from .silicon.quant_5sym import convert_to_five_symbol_linears,set_five_symbol_schedule
 
 @dataclass
 class SECEOutput:
@@ -97,6 +98,9 @@ class SECEOmegaEngine(nn.Module):
         # World actions are caller-supplied latent controls. The model does not
         # execute an external environment or invent an outcome observation.
         self.world_model=PredictiveWorldModel(d_model,d_model,d_model)
+        # Convert all forward-called Linear leaves to STE-capable five-symbol
+        # layers. The schedule is disabled until Stage-1 training opts in.
+        self.quantized_linear_count=convert_to_five_symbol_linears(self,group_size=64)
 
     def parameter_count(self)->int:
         return sum(p.numel() for p in self.parameters())
@@ -104,6 +108,12 @@ class SECEOmegaEngine(nn.Module):
     def set_somatic_mode(self,enabled:bool)->None:
         """Enable dynamic control proxies after a stable Stage-1 training phase."""
         self.somatic_neutral=not bool(enabled)
+
+    def set_quantization_schedule(self,step:int,total_steps:int,*,enabled:bool=True,
+                                  anneal_fraction:float=0.1)->int:
+        """Apply the same soft-to-hard five-symbol schedule to all Linear leaves."""
+        return set_five_symbol_schedule(self,step,total_steps,enabled=enabled,
+                                         anneal_fraction=anneal_fraction)
 
     def forward(self,byte_ids:Tensor,state:SECEState|None=None,*,streaming:bool=False,
                 think_steps:int|None=None,glyph_pixels:Tensor|None=None,

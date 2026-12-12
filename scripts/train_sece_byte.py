@@ -177,6 +177,7 @@ def main():
 
     model.train()
     for step in range(start_step+1,args.steps+1):
+        model.set_quantization_schedule(step,args.steps,enabled=True,anneal_fraction=0.1)
         batch=sample_batch(train_windows,args.batch_size,device)
         inputs=batch[:,:args.sequence_length]
         targets=batch[:,1:args.sequence_length+1].long()

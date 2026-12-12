@@ -228,3 +228,8 @@ Use `save_session_state(path, state)` and `load_session_state(path)` to atomical
 ### Reproducible Stage-1 trainer
 
 Run `python scripts/train_sece_byte.py --data /path/to/corpus.txt --output runs/sece-dev`. The trainer splits a validation tail automatically (or accepts `--validation-data`), uses the shared MTP-4 objective, checks finite loss/gradients, and writes atomic `latest.pt` and `best.pt` checkpoints. Resume with `--resume runs/sece-dev/latest.pt`; corpus hashes and core model/training settings are checked before continuing. The trainer operates on the small-width engine only, not the 2.02B flagship graph.
+
+
+### Five-symbol training schedule
+
+The small SECE engine converts its ordinary Linear leaves to STE-capable `FiveSymbolLinear` modules. Stage-1 training enables a soft-to-hard blend during the first 10% of total steps and keeps hard five-symbol forward weights afterwards. This is training-time fake quantization; the pair-LUT and packed archive remain separate inference/export paths.

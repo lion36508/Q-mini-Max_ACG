@@ -22,6 +22,7 @@ budget:
   active_parameters_per_token: 1114007648
   active_parameters_after_attention_detach: 1072064608
 quantization:
+  training_anneal_fraction: 0.1
   codebook: [-1.5, -0.5, 0.0, 0.5, 1.5]
   group_size: 64
   archive: SE5B-v1
