@@ -482,14 +482,39 @@ class PrototypeTrainer:
         )
 
     def train_step(self, batcher: StatefulBatcher) -> dict[str, float | int | bool]:
+        """Apply one optimizer step with token-count-correct gradient accumulation.
+
+        Each micro-batch objective is a mean over its non-ignored next-token
+        targets. Weighting by the number of valid targets makes accumulation
+        equivalent to one concatenated batch, including uneven final batches.
+        """
         self.model.train()
         self.optimizer.zero_grad(set_to_none=True)
+
+        cpu_batches: list[dict[str, Tensor]] = []
+        target_counts: list[int] = []
+        for _ in range(self.config.grad_accum_steps):
+            batch = batcher.next_batch("cpu")
+            count = int(batch["labels"][:, 1:].ne(IGNORE_INDEX).sum().item())
+            if count <= 0:
+                self.optimizer.zero_grad(set_to_none=True)
+                raise ValueError("training micro-batch contains no next-token targets")
+            cpu_batches.append(batch)
+            target_counts.append(count)
+        total_targets = sum(target_counts)
+        if total_targets <= 0:
+            raise ValueError("gradient-accumulation window contains no next-token targets")
+
         total_loss = 0.0
         language_loss = 0.0
         prediction_loss = 0.0
+        confidence_loss = 0.0
         prediction_batches = 0
-        for _ in range(self.config.grad_accum_steps):
-            batch = batcher.next_batch(self.device)
+        confidence_batches = 0
+
+        for cpu_batch, target_count in zip(cpu_batches, target_counts):
+            batch = {key: value.to(self.device) for key, value in cpu_batch.items()}
+            weight = target_count / total_targets
             with self._autocast():
                 output = self.model(
                     batch["input_ids"],
@@ -499,17 +524,24 @@ class PrototypeTrainer:
                 if output.loss is None or not torch.isfinite(output.loss):
                     self.optimizer.zero_grad(set_to_none=True)
                     raise FloatingPointError("training loss is missing or non-finite")
-                scaled_loss = output.loss / self.config.grad_accum_steps
+                scaled_loss = output.loss * weight
             if self.use_scaler:
                 self.scaler.scale(scaled_loss).backward()
             else:
                 scaled_loss.backward()
-            total_loss += float(output.loss.detach().float().cpu())
-            if output.language_loss is not None:
-                language_loss += float(output.language_loss.detach().float().cpu())
+
+            total_loss += float(output.loss.detach().float().cpu()) * weight
+            if output.language_loss is None or not torch.isfinite(output.language_loss):
+                self.optimizer.zero_grad(set_to_none=True)
+                raise FloatingPointError("language loss is missing or non-finite")
+            language_loss += float(output.language_loss.detach().float().cpu()) * weight
             if output.prediction_loss is not None:
-                prediction_loss += float(output.prediction_loss.detach().float().cpu())
+                prediction_loss += float(output.prediction_loss.detach().float().cpu()) * weight
                 prediction_batches += 1
+            confidence_value = getattr(output, "confidence_loss", None)
+            if confidence_value is not None:
+                confidence_loss += float(confidence_value.detach().float().cpu()) * weight
+                confidence_batches += 1
 
         if self.use_scaler:
             self.scaler.unscale_(self.optimizer)
@@ -531,12 +563,13 @@ class PrototypeTrainer:
             self.scheduler.step()
             self.global_step += 1
         self.optimizer.zero_grad(set_to_none=True)
-        accumulation = float(self.config.grad_accum_steps)
         return {
             "global_step": self.global_step,
-            "loss": total_loss / accumulation,
-            "language_loss": language_loss / accumulation,
-            "prediction_loss": prediction_loss / max(1, prediction_batches),
+            "loss": total_loss,
+            "language_loss": language_loss,
+            "prediction_loss": prediction_loss if prediction_batches else 0.0,
+            "confidence_loss": confidence_loss if confidence_batches else 0.0,
+            "gradient_accumulation_targets": total_targets,
             "grad_norm": float(torch.as_tensor(grad_norm).detach().cpu()),
             "learning_rate": float(self.optimizer.param_groups[0]["lr"]),
             "optimizer_step_applied": bool(applied),
@@ -546,10 +579,16 @@ class PrototypeTrainer:
     def evaluate(
         self, dataset: TokenizedJsonlDataset, *, batch_size: int = 8
     ) -> dict[str, float | int]:
+        """Report token NLL/perplexity separately from auxiliary training loss."""
         if batch_size <= 0:
             raise ValueError("batch_size must be positive")
         self.model.eval()
-        total_loss = 0.0
+        total_language_nll = 0.0
+        total_objective = 0.0
+        total_prediction_loss = 0.0
+        total_confidence_loss = 0.0
+        prediction_batches = 0
+        confidence_batches = 0
         total_tokens = 0
         for start in range(0, len(dataset), batch_size):
             items = [dataset[i] for i in range(start, min(start + batch_size, len(dataset)))]
@@ -563,19 +602,35 @@ class PrototypeTrainer:
                     reasoning_steps=self.config.reasoning_steps,
                 )
             if output.loss is None or not torch.isfinite(output.loss):
-                raise FloatingPointError("validation loss is missing or non-finite")
+                raise FloatingPointError("validation objective is missing or non-finite")
+            if output.language_loss is None or not torch.isfinite(output.language_loss):
+                raise FloatingPointError("validation language loss is missing or non-finite")
             targets = int(batch["labels"][:, 1:].ne(IGNORE_INDEX).sum().item())
             if targets:
-                total_loss += float(output.loss.detach().float().cpu()) * targets
+                total_language_nll += float(output.language_loss.detach().float().cpu()) * targets
+                total_objective += float(output.loss.detach().float().cpu()) * targets
+                if output.prediction_loss is not None:
+                    total_prediction_loss += float(output.prediction_loss.detach().float().cpu()) * targets
+                    prediction_batches += 1
+                confidence_value = getattr(output, "confidence_loss", None)
+                if confidence_value is not None:
+                    total_confidence_loss += float(confidence_value.detach().float().cpu()) * targets
+                    confidence_batches += 1
                 total_tokens += targets
         if total_tokens == 0:
             raise ValueError("validation dataset contains no next-token targets")
-        mean_loss = total_loss / total_tokens
-        return {
-            "validation_loss": mean_loss,
-            "validation_perplexity": math.exp(min(mean_loss, 20.0)),
+        mean_language_loss = total_language_nll / total_tokens
+        metrics: dict[str, float | int] = {
+            "validation_loss": mean_language_loss,
+            "validation_perplexity": math.exp(min(mean_language_loss, 20.0)),
+            "validation_objective": total_objective / total_tokens,
             "validation_tokens": total_tokens,
         }
+        if prediction_batches:
+            metrics["validation_prediction_loss"] = total_prediction_loss / total_tokens
+        if confidence_batches:
+            metrics["validation_confidence_loss"] = total_confidence_loss / total_tokens
+        return metrics
 
     @staticmethod
     def _move_optimizer_state(optimizer: torch.optim.Optimizer, device: torch.device) -> None:

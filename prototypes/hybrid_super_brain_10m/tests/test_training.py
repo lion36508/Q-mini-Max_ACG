@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import math
 import json
 import subprocess
 import sys
@@ -171,6 +172,107 @@ class TestReproducibleTraining(unittest.TestCase):
         metrics = trainer.evaluate(self.validation, batch_size=2)
         self.assertTrue(torch.isfinite(torch.tensor(metrics["validation_loss"])))
         self.assertGreater(metrics["validation_tokens"], 0)
+
+    def test_gradient_accumulation_matches_single_token_weighted_batch(self):
+        variable_path = self.root / "variable-length.jsonl"
+        variable_path.write_text(
+            "\n".join([
+                json.dumps({"document_id": "long", "token_ids": [1, 2, 3, 4, 5, 6, 7, 8]}),
+                json.dumps({"document_id": "short", "token_ids": [9, 10, 11]}),
+            ]) + "\n",
+            encoding="utf-8",
+        )
+        dataset = TokenizedJsonlDataset(
+            variable_path, block_size=8, vocab_size=32, pad_token_id=0
+        )
+        self.assertEqual(len(dataset), 2)
+        counts = [int(item["labels"][1:].ne(-100).sum()) for item in dataset]
+        self.assertEqual(sorted(counts), [2, 7])
+
+        config_accum = TrainingConfig(
+            max_steps=5, batch_size=1, block_size=8, grad_accum_steps=2,
+            learning_rate=1e-3, weight_decay=0.0, warmup_steps=1,
+            reasoning_steps=1, precision="none", seed=71,
+            eval_every=0, save_every=0,
+        )
+        config_large = TrainingConfig(
+            **{**config_accum.__dict__, "batch_size": 2, "grad_accum_steps": 1}
+        )
+
+        torch.manual_seed(71)
+        model_accum = HybridSuperBrain10M(self.config())
+        trainer_accum = PrototypeTrainer(
+            model_accum, config_accum, device="cpu",
+            manifest_sha256=self.manifest.manifest_sha256,
+            tokenizer_sha256=self.tokenizer_hash,
+        )
+        batcher_accum = StatefulBatcher(dataset, batch_size=1, seed=71)
+        metrics_accum = trainer_accum.train_step(batcher_accum)
+
+        torch.manual_seed(71)
+        model_large = HybridSuperBrain10M(self.config())
+        trainer_large = PrototypeTrainer(
+            model_large, config_large, device="cpu",
+            manifest_sha256=self.manifest.manifest_sha256,
+            tokenizer_sha256=self.tokenizer_hash,
+        )
+        batcher_large = StatefulBatcher(dataset, batch_size=2, seed=71)
+        metrics_large = trainer_large.train_step(batcher_large)
+
+        self.assertAlmostEqual(metrics_accum["loss"], metrics_large["loss"], places=5)
+        self.assertEqual(metrics_accum["gradient_accumulation_targets"], 9)
+        for key, expected in model_large.state_dict().items():
+            self.assertTrue(
+                torch.allclose(expected, model_accum.state_dict()[key], atol=2e-6, rtol=2e-6),
+                msg=f"token-weighted accumulated update differs at {key}",
+            )
+
+    def test_validation_perplexity_uses_language_nll_not_composite_objective(self):
+        base = self.config()
+        model_config = HybridConfig(
+            **{
+                **base.__dict__,
+                "enable_anw": True,
+                "anw_local_window": 4,
+                "anw_workspace_slots": 2,
+                "anw_specialists": 3,
+                "anw_specialist_top_k": 2,
+                "anw_max_reasoning_ticks": 2,
+            }
+        )
+        training_config = TrainingConfig(
+            max_steps=5, batch_size=2, block_size=8, grad_accum_steps=1,
+            learning_rate=1e-3, warmup_steps=1, reasoning_steps=2,
+            precision="none", seed=79, eval_every=0, save_every=0,
+        )
+        torch.manual_seed(79)
+        model = HybridSuperBrain10M(model_config)
+        trainer = PrototypeTrainer(
+            model, training_config, device="cpu",
+            manifest_sha256=self.manifest.manifest_sha256,
+            tokenizer_sha256=self.tokenizer_hash,
+        )
+        metrics = trainer.evaluate(self.validation, batch_size=2)
+
+        item = self.validation[0]
+        with torch.inference_mode():
+            out = model(
+                item["input_ids"].unsqueeze(0),
+                labels=item["labels"].unsqueeze(0),
+                reasoning_steps=training_config.reasoning_steps,
+            )
+        target_count = int(item["labels"][1:].ne(-100).sum())
+        expected_language = float(out.language_loss)
+        expected_objective = float(out.loss)
+        self.assertEqual(metrics["validation_tokens"], target_count)
+        self.assertAlmostEqual(metrics["validation_loss"], expected_language, places=6)
+        self.assertAlmostEqual(metrics["validation_objective"], expected_objective, places=6)
+        self.assertAlmostEqual(
+            metrics["validation_perplexity"],
+            math.exp(min(expected_language, 20.0)),
+            places=5,
+        )
+        self.assertGreater(metrics["validation_objective"], metrics["validation_loss"])
 
     def test_checkpoint_resume_matches_uninterrupted_next_step(self):
         seed = 271
