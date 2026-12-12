@@ -46,7 +46,7 @@ with a stable actor-slot mapping, and may supply `predicted_outcome` plus
 `observed_outcome` as `[batch, d_model]` feedback. Fast-weight updates are committed
 to the returned session state only after the current forward pass; the caller can
 retain a cloned pre-update state to roll them back. No terminal, robot, network or
-other actuator is invoked by this module.
+other actuator is invoked by this module. Actor slot ownership and session-state isolation remain the host application's responsibility.
 
 The autobiographical ring stores derived latent summaries, not canonical source
 facts. Exact source text and provenance remain in the immutable episodic-memory
