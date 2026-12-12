@@ -234,11 +234,16 @@ class TestReproducibleTraining(unittest.TestCase):
             tokenizer_sha256=self.tokenizer_hash,
         )
         batcher = StatefulBatcher(self.train, batch_size=2, seed=3)
+        predictor_before = model.anw.world_predictor[0].weight.detach().clone()
         metrics = trainer.train_step(batcher)
         self.assertTrue(metrics["optimizer_step_applied"])
         self.assertIsNotNone(model.anw)
-        self.assertIsNotNone(model.anw.world_predictor[0].weight.grad)
-        self.assertTrue(torch.isfinite(model.anw.world_predictor[0].weight.grad).all())
+        predictor_after = model.anw.world_predictor[0].weight.detach()
+        self.assertTrue(torch.isfinite(predictor_after).all())
+        self.assertGreater(
+            float((predictor_after - predictor_before).abs().sum()), 0.0,
+            "ANW predictive-world-model weights must receive the auxiliary training signal",
+        )
         self.assertGreater(model.parameter_count(), 0)
 
     def test_checkpoint_rejects_manifest_or_model_config_mismatch(self):
@@ -283,7 +288,11 @@ class TestReproducibleTraining(unittest.TestCase):
                 "--output-dir", str(output_dir),
                 "--device", "cpu",
             ],
-            cwd=proto_dir, check=True, capture_output=True, text=True,
+            cwd=proto_dir, check=False, capture_output=True, text=True,
+        )
+        self.assertEqual(
+            result.returncode, 0,
+            msg=f"training CLI failed\nSTDOUT:\n{result.stdout}\nSTDERR:\n{result.stderr}",
         )
         self.assertTrue((output_dir / "last.pt").is_file())
         self.assertTrue((output_dir / "best.pt").is_file())
