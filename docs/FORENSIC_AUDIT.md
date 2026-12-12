@@ -9,7 +9,7 @@
 
 The supplied report describes a compact research proof-of-concept using a five-symbol weight codebook and base-5 packing. It also proposes Group-64 quantization, 2D gated delta-rule memory, adaptive recurrent depth, sparse FFNs, and optional hybrid attention.
 
-The proposed direction is researchable, but several performance, memory, quality, and energy figures in the supplied report are not yet independently reproduced. This repository is a newly created documentation-first project: its inspected `main` tree initially contained only `README.md` and `LICENSE`. It did not contain the reported `.qma` archive, model source, tokenizer files, datasets, training code, or evaluation scripts.
+The proposed direction is researchable, but several performance, memory, quality, and energy figures in the supplied report are not yet independently reproduced. At the time of this audit's original forensic snapshot, the inspected `main` tree initially contained only `README.md` and `LICENSE`. That statement describes the historical audit snapshot; it is not a description of the current repository. Since then, the active Q-mini_QPR source snapshot and research components have been migrated, documented and tested in Q-mini Max.
 
 The Hugging Face repository cited by the supplied report is:
 
@@ -18,6 +18,20 @@ The Hugging Face repository cited by the supplied report is:
 - Those are model-card/repository metadata claims, not an independent decode of the binary tensor payload.
 
 **Audit conclusion:** retain the supplied five-symbol design as a baseline hypothesis; do not label the Q-Mini-LDL architecture implemented, trained, or benchmark-validated until the raw archive, source, exact tokenizer, data manifests, and reproducible evaluation are available.
+
+## 1A. Current repository status (updated 2026-12-12)
+
+This section updates repository status without changing the scope of the historical artifact audit above.
+
+- The current Q-mini Max repository contains the migrated Q-mini_QPR source tree, supporting tests, notebooks, training utilities and research documentation.
+- A separate `prototypes/hybrid_super_brain_10m/` test-bed now includes a base 10,144,645-parameter causal GQA/SDPA language model and an optional ANW-integrated configuration. The ANW-integrated model has a higher parameter count; the instantiated configuration must be counted directly.
+- PRs [#4](https://github.com/lion36508/Q-mini-Max_ACG/pull/4) through [#8](https://github.com/lion36508/Q-mini-Max_ACG/pull/8) added the ANW contract, tested runtime components, sequence-to-memory integration, resumable local-attention cache, and optional single-model language/ANW fusion.
+- The relevant prototype CPU smoke and repository CI workflows passed for the merged ANW integration. This is CPU implementation/test evidence only. It is not training evidence, task-quality evidence, hosted Colab GPU evidence, or a physical energy measurement.
+- The 10M Hybrid Super-Brain uses GQA/SDPA and is a distinct experiment. It is **not** the attention-free Q-Mini-LDL/QZ1 architecture specified in `docs/ARCHITECTURE.md`; those model graphs must remain separately versioned and compared rather than blended silently.
+- The original historical `.qma` binary payload, its exact archive format and the upstream model tensors still have not been independently decoded in this audit. No trained Q-mini Max checkpoint or validated 50M/500M/2B checkpoint is established by the ANW prototype work.
+- The hosted Colab notebook has not yet been run on a GPU. The prototype remains untrained and its sparse-attention and retrieval implementations are correctness references, not production-performance kernels.
+
+Therefore, this audit's original findings about the **historical Q-mini artifact** remain applicable, while the repository inventory/status must be read using this update.
 
 ## 2. Evidence classification
 
