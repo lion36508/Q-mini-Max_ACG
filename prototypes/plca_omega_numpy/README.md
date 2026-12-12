@@ -55,7 +55,7 @@ proof that a prediction is correct.
 - Verlet: exact half-damping surrounds a conservative kick-drift-kick substep. Only that conservative middle map is symplectic; damping makes the complete map dissipative.
 - Counterfactual weighting: softmax weighting of a finite candidate list is a bounded branch-selection approximation, not an exact path integral.
 - Online learning: the EP example stores one small parameter matrix and uses two equilibrium states. Its memory is bounded with respect to an unrolled sequence in this reference, but is not O(1) in parameter count and is not a general local-learning proof for the whole architecture.
-- Energy/homeostasis: no synthetic operation-count multiplier is presented as physical energy. Compute cost and rest credit must be measured/granted by an external runtime.
+- Energy/homeostasis: no synthetic operation-count multiplier is presented as physical energy. Compute cost and rest credit must be measured/granted by an external runtime. `perceive_and_think(..., measured_compute_cost=...)` accepts an externally measured charge; its default is zero rather than a fabricated operation-count estimate.
 
 ## Session and safety boundary
 
@@ -65,6 +65,6 @@ No language model, tokenizer, real-world action policy, training dataset, traine
 
 ## Test coverage
 
-The unit tests check five-symbol integer arithmetic against an integer oracle, memory correction and separate decay/write-strength controls, verified reflex eligibility, fail-closed output gating, actor-state isolation, explicit curiosity candidate requirements, bounded attention escape, frozen-memory counterfactual rollouts, damped-oscillator stability, branch weights, EP loss reduction and EP gradient parity with the analytic quadratic gradient.
+The unit tests check five-symbol integer arithmetic against an integer oracle, memory correction and separate decay/write-strength controls, verified reflex eligibility, fail-closed output gating, actor-state isolation, explicit curiosity candidate requirements, bounded attention escape, frozen-memory counterfactual rollouts, damped-oscillator stability, measured runtime energy input, branch weights, EP loss reduction and EP gradient parity with the analytic quadratic gradient.
 
 Passing these tests establishes only that the tested reference contracts behave as specified. It does not establish task quality, biological fidelity, hallucination elimination, energy savings or production readiness.
