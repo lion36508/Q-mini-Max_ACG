@@ -142,6 +142,8 @@ Q-mini Max will use the brain as an inspiration, not a limit or a literal bluepr
 
 The intent is to preserve useful biological ideas—recurrent processing, distributed specialization, prediction, memory and plasticity—while using digital advantages such as exact arithmetic, explicit large external storage, high-throughput parallel compute and reproducible resets. We will optimize measurable bottlenecks instead of assuming the brain has a simple unused intelligence reserve that only needs more energy.
 
+- [PLCA research specification](docs/PLCA_RESEARCH_SPEC.md): proposes a shared trajectory objective and provides an isolated mathematical reference for event gating, delta fast memory, damped latent dynamics and counterfactual branch weighting. PLCA remains a hypothesis and test program; the reference is not integrated into EVO-Core 50M and makes no consciousness or energy-saving claim.
+
 
 ## Hybrid Super-Brain 10M engineering prototype
 
