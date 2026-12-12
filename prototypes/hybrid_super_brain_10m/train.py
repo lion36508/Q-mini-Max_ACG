@@ -87,9 +87,11 @@ def main() -> None:
     source_revision = revision_result.stdout.strip() if revision_result.returncode == 0 else "unknown"
     if manifest.vocab_size != model_config.vocab_size:
         parser.error("tokenized data vocabulary does not match HybridConfig.vocab_size")
-    train_dataset, validation_dataset = build_datasets(
+    train_dataset, validation_dataset, test_dataset = build_datasets(
         manifest, block_size=training_config.block_size
     )
+    if not len(validation_dataset) or not len(test_dataset):
+        parser.error("validation and test splits must each contain at least one token block")
     seed_everything(training_config.seed)
     model = HybridSuperBrain10M(model_config)
     trainer = PrototypeTrainer(
@@ -127,6 +129,7 @@ def main() -> None:
         "manifest_sha256": manifest.manifest_sha256,
         "train_blocks": len(train_dataset),
         "validation_blocks": len(validation_dataset),
+        "test_blocks": len(test_dataset),
         "training_status": "experiment_not_yet_trained",
     }, indent=2), flush=True)
 
@@ -155,6 +158,11 @@ def main() -> None:
     final_validation = trainer.evaluate(
         validation_dataset, batch_size=training_config.batch_size
     )
+    # Test data is evaluated only once at the end and is never used for
+    # checkpoint selection, early stopping or gradient updates.
+    final_test = trainer.evaluate(
+        test_dataset, batch_size=training_config.batch_size
+    )
     trainer.save_checkpoint(output_dir / "last.pt", batcher=batcher)
     summary = {
         "training_status": "experiment_run_completed",
@@ -165,6 +173,7 @@ def main() -> None:
         "device": str(device),
         "source_revision": source_revision,
         "final_validation": final_validation,
+        "final_test": final_test,
         "best_validation_loss_seen": (
             best_validation if math.isfinite(best_validation) else None
         ),
