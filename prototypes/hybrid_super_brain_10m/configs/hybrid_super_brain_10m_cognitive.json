@@ -27,5 +27,6 @@
   "cognitive_max_actors": 4,
   "cognitive_fast_rank": 4,
   "cognitive_branches": 4,
-  "cognitive_loss_weight": 0.05
+  "cognitive_loss_weight": 0.05,
+  "cognitive_social_loss_weight": 0.05
 }
