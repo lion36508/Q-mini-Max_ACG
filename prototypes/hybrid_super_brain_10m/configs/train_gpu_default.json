@@ -1,0 +1,18 @@
+{
+  "max_steps": 10000,
+  "batch_size": 8,
+  "block_size": 256,
+  "grad_accum_steps": 4,
+  "learning_rate": 0.0003,
+  "weight_decay": 0.1,
+  "beta1": 0.9,
+  "beta2": 0.95,
+  "adam_eps": 1e-8,
+  "warmup_steps": 100,
+  "max_grad_norm": 1,
+  "reasoning_steps": 1,
+  "precision": "bf16",
+  "seed": 42,
+  "eval_every": 500,
+  "save_every": 500
+}
