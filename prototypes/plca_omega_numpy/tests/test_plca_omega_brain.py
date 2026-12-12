@@ -3,6 +3,7 @@ import unittest
 import numpy as np
 
 from plca_omega_brain import (
+    AttentionSchema,
     CerebellumReflexCache,
     EquilibriumPropagationLinear,
     GoNoGoBrake,
@@ -123,6 +124,27 @@ class CuriosityAndDynamicsTests(unittest.TestCase):
                                       [np.array([1.0, 0.0, 0.0]), np.array([0.0, 1.0, 0.0])])
         self.assertEqual(with_pool["candidate_index"], 1)
 
+    def test_attention_schema_escape_is_bounded_and_focus_is_finite(self):
+        schema = AttentionSchema(width=4, threshold=0.5, max_escapes=1, seed=4)
+        position = np.zeros(4, dtype=np.float32)
+        target = np.ones(4, dtype=np.float32)
+        self.assertFalse(schema.update(position, target, residual=1.0))
+        self.assertTrue(schema.update(position, target, residual=1.0))
+        self.assertFalse(schema.update(position, target, residual=1.0))
+        self.assertEqual(schema.escapes, 1)
+        self.assertTrue(np.isfinite(schema.steer(position)).all())
+
+    def test_counterfactual_rollouts_leave_real_memory_unchanged(self):
+        brain = PLCAOmegaBrain(d_in=4, d_model=8, n_heads=2, d_out=3, seed=9)
+        brain.z[:] = 0.1
+        brain.p[:] = 0.02
+        before = brain.fast_memory.matrix.copy()
+        result = brain.counterfactual_imagine(np.ones(4), np.zeros(8), branches=3, horizon=2)
+        self.assertEqual(result["branches"], 3)
+        self.assertAlmostEqual(float(result["weights"].sum()), 1.0, places=6)
+        np.testing.assert_array_equal(brain.fast_memory.matrix, before)
+        self.assertTrue(np.isfinite(brain.z).all())
+
     def test_damped_verlet_dissipates_harmonic_oscillator(self):
         z = np.array([1.0], dtype=np.float32)
         p = np.array([0.0], dtype=np.float32)
@@ -178,6 +200,18 @@ class IntegratedBrainTests(unittest.TestCase):
         if result["mode"] != "PREDICTION_GATE_SKIP":
             self.assertFalse(result["approved"])
             self.assertIsNone(result["proposal"])
+
+    def test_high_surprise_runs_bounded_counterfactual_branches(self):
+        brain = PLCAOmegaBrain(d_in=4, d_model=8, n_heads=2, d_out=3, seed=12)
+        result = brain.perceive_and_think(
+            np.array([4.0, -4.0, 3.0, 5.0], dtype=np.float32), max_ticks=2,
+            confidence=0.9, evidence_coverage=0.9, uncertainty=0.1,
+            risk=0.1, contradiction=0.1, evidence_verified=True,
+        )
+        self.assertTrue(result["used_imagination"])
+        self.assertEqual(result["imagination"]["branches"], 3)
+        self.assertEqual(result["imagination"]["horizon"], 3)
+        self.assertTrue(np.isfinite(result["proposal"]).all())
 
     def test_explicit_evidence_can_approve_proposal(self):
         brain = PLCAOmegaBrain(d_in=4, d_model=8, n_heads=2, d_out=3)
