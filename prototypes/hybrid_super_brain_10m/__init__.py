@@ -7,6 +7,10 @@ from .anw import (
 )
 from .memory import ExactHippocampus, RationalMemoryGate, MemoryConflictError
 from .model import HybridConfig, HybridSuperBrain10M, five_symbol_ste
+from .training import (
+    DataManifest, PrototypeTrainer, StatefulBatcher, TokenizedJsonlDataset,
+    TrainingConfig, build_datasets, seed_everything,
+)
 
 __all__ = [
     "ExactALU", "ALULimitError", "ExactHippocampus", "RationalMemoryGate",
@@ -14,4 +18,7 @@ __all__ = [
     "five_symbol_ste", "ANWConfig", "ANWCore", "ANWSessionState",
     "BoundedEpisodicIndex", "ConfidenceCalibrator",
     "SlidingWindowCausalAttention", "request_heartbeat_tick",
+    "DataManifest", "PrototypeTrainer", "StatefulBatcher",
+    "TokenizedJsonlDataset", "TrainingConfig", "build_datasets",
+    "seed_everything",
 ]
