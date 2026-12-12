@@ -465,7 +465,11 @@ class PrototypeTrainer:
             torch.bfloat16 if config.precision == "bf16" else torch.float16
         )
         self.use_scaler = config.precision == "fp16"
-        self.scaler = torch.cuda.amp.GradScaler(enabled=self.use_scaler)
+        try:
+            self.scaler = torch.amp.GradScaler("cuda", enabled=self.use_scaler)
+        except (AttributeError, TypeError):
+            # Compatibility fallback for older PyTorch versions.
+            self.scaler = torch.cuda.amp.GradScaler(enabled=self.use_scaler)
         self.global_step = 0
 
     def _autocast(self):
