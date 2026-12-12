@@ -77,6 +77,12 @@ def main() -> None:
         parser.error("reasoning_steps exceeds ANW latent tick budget")
 
     manifest = DataManifest.load(args.manifest, verify_files=True)
+    repository_root = Path(__file__).resolve().parents[2]
+    revision_result = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=repository_root,
+        check=False, capture_output=True, text=True,
+    )
+    source_revision = revision_result.stdout.strip() if revision_result.returncode == 0 else "unknown"
     if manifest.vocab_size != model_config.vocab_size:
         parser.error("tokenized data vocabulary does not match HybridConfig.vocab_size")
     train_dataset, validation_dataset = build_datasets(
@@ -88,6 +94,7 @@ def main() -> None:
         model, training_config, device=device,
         manifest_sha256=manifest.manifest_sha256,
         tokenizer_sha256=manifest.tokenizer_sha256,
+        source_revision=source_revision,
     )
     batcher = StatefulBatcher(
         train_dataset, batch_size=training_config.batch_size,
@@ -106,6 +113,7 @@ def main() -> None:
     print(json.dumps({
         "event": "training_started",
         "device": str(device),
+        "source_revision": source_revision,
         "torch_version": torch.__version__,
         "parameter_count": model.parameter_count(),
         "model_config": asdict(model_config),
@@ -153,6 +161,7 @@ def main() -> None:
         "parameter_count": model.parameter_count(),
         "elapsed_seconds": time.time() - started,
         "device": str(device),
+        "source_revision": source_revision,
         "final_validation": final_validation,
         "best_validation_loss_seen": (
             best_validation if math.isfinite(best_validation) else None
