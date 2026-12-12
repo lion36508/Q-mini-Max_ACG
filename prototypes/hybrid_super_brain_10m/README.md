@@ -40,6 +40,11 @@ forward path; it does not introduce a second conversational agent.
 
 ### How the loop is supplied
 
+The caller may also supply `cognitive_rest_ticks` when the external scheduler
+has explicitly granted idle/recovery ticks. Each rest tick replenishes one
+`energy_cost_per_tick` unit, capped at the normalized energy ceiling, before
+the current input consumes its compute ticks. This is a deterministic budget
+accounting input, not elapsed wall-clock time or an autonomous sleep loop.
 The model never invents an external sensor reading or executes an action by itself.
 The caller supplies `social_observations` as `[batch, actors, d_model]` embeddings
 with a stable actor-slot mapping, and may supply `predicted_outcome` plus
