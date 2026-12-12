@@ -104,3 +104,7 @@ jobs:
 
       - name: Run full test suite with PyTorch
         run: python -m unittest discover -s tests -v
+
+      - name: Run isolated PLCA mathematical reference tests
+        working-directory: prototypes/hybrid_super_brain_10m
+        run: python -m unittest discover -s tests -p 'test_plca_core.py' -v
