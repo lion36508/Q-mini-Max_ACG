@@ -57,7 +57,7 @@ relationship to useful information gain must be evaluated with real held-out tas
 
 For a combined experiment, use
 `configs/hybrid_super_brain_10m_cognitive.json` and
-`configs/train_gpu_cognitive.json`. The model can also be tested with CPU fixtures.
+`configs/train_gpu_cognitive.json`. The model can also be tested with CPU fixtures. The synthetic unit fixtures validate mechanics only; they are not an environment-learning experiment and must not be used to claim autonomous behaviour.
 This configuration enables ANW, ACT and the cognition stack, and may consume more
 compute than the fixed-depth baseline. Measure memory, latency, energy and task
 quality independently before considering it a default.
