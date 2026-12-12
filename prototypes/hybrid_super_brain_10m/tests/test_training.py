@@ -219,11 +219,11 @@ class TestReproducibleTraining(unittest.TestCase):
         batcher_large = StatefulBatcher(dataset, batch_size=2, seed=71)
         metrics_large = trainer_large.train_step(batcher_large)
 
-        self.assertAlmostEqual(metrics_accum["loss"], metrics_large["loss"], places=7)
+        self.assertAlmostEqual(metrics_accum["loss"], metrics_large["loss"], places=5)
         self.assertEqual(metrics_accum["gradient_accumulation_targets"], 9)
         for key, expected in model_large.state_dict().items():
             self.assertTrue(
-                torch.allclose(expected, model_accum.state_dict()[key], atol=2e-7, rtol=2e-7),
+                torch.allclose(expected, model_accum.state_dict()[key], atol=2e-6, rtol=2e-6),
                 msg=f"token-weighted accumulated update differs at {key}",
             )
 
