@@ -634,7 +634,9 @@ class HybridSuperBrain10M(nn.Module):
                 )
             x, next_anw_state, anw_diagnostics, retrieved_records = self.anw.encode_sequence(
                 x, anw_state, episodic_index=episodic_index,
-                latent_ticks=reasoning_steps,
+                latent_ticks=(
+                    refinement_steps_executed if c.adaptive_depth else reasoning_steps
+                ),
             )
             prediction_residuals = torch.stack(
                 [item.prediction_residual for item in anw_diagnostics], dim=1
