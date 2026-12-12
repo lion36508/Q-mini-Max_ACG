@@ -684,6 +684,14 @@ class HybridSuperBrain10M(nn.Module):
             )
             loss = language_loss
             if ponder_loss is not None:
+                if expected_refinement_steps is None:
+                    raise RuntimeError("adaptive ponder loss is missing its expected-depth trace")
+                ponder_targets = expected_refinement_steps[:, :-1]
+                if ponder_targets.shape != valid_targets.shape:
+                    raise ValueError("ACT expected-depth trace does not align with next-token targets")
+                ponder_loss = (
+                    ponder_targets * valid_targets.to(ponder_targets.dtype)
+                ).sum() / valid_targets.sum().to(ponder_targets.dtype)
                 loss = loss + c.refinement_ponder_loss_weight * ponder_loss
             if prediction_residuals is not None:
                 # A residual at position t is only a supervised target when
