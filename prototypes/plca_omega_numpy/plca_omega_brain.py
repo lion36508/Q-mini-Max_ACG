@@ -606,7 +606,7 @@ class PLCAOmegaBrain:
         d_out: int = 16,
         seed: int = 42,
     ) -> None:
-        if d_in <= 0 or d_model <= 0 or d_model % n_heads != 0 or d_out <= 0:
+        if d_in <= 0 or d_model <= 0 or n_heads <= 0 or d_model % n_heads != 0 or d_out <= 0:
             raise ValueError("dimensions must be positive and d_model divisible by n_heads")
         rng = np.random.default_rng(seed)
         self.d_in, self.d_model, self.d_out = int(d_in), int(d_model), int(d_out)
@@ -648,10 +648,13 @@ class PLCAOmegaBrain:
         contradiction: float | None = None,
         evidence_verified: bool = False,
         max_ticks: int = 8,
+        measured_compute_cost: float = 0.0,
     ) -> dict:
         x = _finite_vector("observation", observation, self.d_in)
         if max_ticks <= 0 or max_ticks > 32:
             raise ValueError("max_ticks must be in [1, 32]")
+        if not math.isfinite(measured_compute_cost) or measured_compute_cost < 0:
+            raise ValueError("measured_compute_cost must be finite and non-negative")
 
         cached = self.reflex.lookup(x)
         if cached is not None:
@@ -672,7 +675,7 @@ class PLCAOmegaBrain:
                                                    - 0.4 * self.homeostasis.surprise, -4.0, 4.0)))
         # The predictor and gate have run; only downstream refinement is skipped.
         if surprise <= threshold:
-            self.homeostasis.update(measured_compute_cost=0.0, surprise=surprise,
+            self.homeostasis.update(measured_compute_cost=measured_compute_cost, surprise=surprise,
                                     conflict=0.0, information_gain=0.0)
             self.curiosity.update(0.0)
             return {"mode": "PREDICTION_GATE_SKIP", "proposal": None, "approved": False,
@@ -729,7 +732,7 @@ class PLCAOmegaBrain:
         self.chemistry.update(reward_prediction_error=0.0, surprise=final_surprise,
                               novelty=min(1.0, surprise), conflict=conflict,
                               available_budget=self.homeostasis.energy)
-        self.homeostasis.update(measured_compute_cost=0.0, surprise=final_surprise,
+        self.homeostasis.update(measured_compute_cost=measured_compute_cost, surprise=final_surprise,
                                 conflict=conflict, information_gain=max(0.0, surprise-final_surprise))
         self.curiosity.update(max(0.0, surprise - final_surprise))
         self.fast_memory.write(encoded, self.z, write_strength=0.2 + 0.3 * self.chemistry.state.dopamine,
