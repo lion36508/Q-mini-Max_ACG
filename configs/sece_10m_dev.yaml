@@ -21,4 +21,4 @@ training:
   max_sequence_length: 2048
   optimizer: adamw
   precision: bf16
-status: executable_small_width_target_requires_training
+status: parameter_budget_target_not_parameter_identical_executable_engine

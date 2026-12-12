@@ -18,4 +18,7 @@ budget:
 baseline:
   config: configs/transformer_35m_opp.yaml
   matching: parameter_count_data_tokens_optimizer_compute_and_decode_budget
+execution:
+  production_forward_graph: not_yet_implemented
+  executable_small_engine_is_not_parameter_identical: true
 status: benchmark_design_not_trained

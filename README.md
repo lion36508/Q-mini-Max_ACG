@@ -223,3 +223,8 @@ Use `save_session_state(path, state)` and `load_session_state(path)` to atomical
 ### Executable 35M Transformer opponent
 
 `baselines/transformer_matched.py` contains a conventional causal raw-byte Transformer with tied embedding/output weights. Its default parameter count is **35,000,248** and its tests verify causal masking. It is a baseline implementation only; neither this opponent nor an executable 35M SECE flagship graph has been trained for a matched benchmark yet.
+
+
+### Reproducible Stage-1 trainer
+
+Run `python scripts/train_sece_byte.py --data /path/to/corpus.txt --output runs/sece-dev`. The trainer splits a validation tail automatically (or accepts `--validation-data`), uses the shared MTP-4 objective, checks finite loss/gradients, and writes atomic `latest.pt` and `best.pt` checkpoints. Resume with `--resume runs/sece-dev/latest.pt`; corpus hashes and core model/training settings are checked before continuing. The trainer operates on the small-width engine only, not the 2.02B flagship graph.

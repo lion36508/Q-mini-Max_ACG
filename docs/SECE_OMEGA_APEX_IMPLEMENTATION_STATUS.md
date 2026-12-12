@@ -26,6 +26,7 @@
 - Session-local power-law event-memory retrieval, analytical OU time jump and bounded episode reset.
 - Versioned SECEState save/resume, atomic local session checkpoints, restricted weights-only deserialization and payload checksum validation.
 - JEPA, EFE, ToM, sleep/replay and landmark helpers as composable model-side primitives.
+- Stage-1 trainer: local raw-byte corpus, automatic held-out split or separate validation file, MTP-4 objective, periodic validation, best/latest checkpoints, corpus-hash-checked resume and atomic save.
 - Exact 10M/35M/2.02B ledgers, zero-allocation 2.02B meta shape graph and CLI verifier.
 - Executable conventional raw-byte 35M Transformer opponent at 35,000,248 parameters, with causal-prefix unit test; it has not yet been trained or benchmarked against a fully executable 35M SECE graph.
 
@@ -52,7 +53,7 @@
 6. The PyTorch pair-LUT is a correctness reference, not a fused T-MAC/CUDA/XLA kernel. No mobile speed or multiplier-free end-to-end claim is verified.
 7. Chunked wave GEMM parity has CPU tests; BF16/FP16/GPU/TPU numerical tolerances, throughput, memory and energy remain to be measured.
 8. Glyph/audio front-ends consume aligned feature tensors. Image rasterization, phoneme alignment, speech extraction and data builders remain separate work.
-9. No SECE 10M/35M/2.02B checkpoint has been trained. No matched Transformer win, 100K context result, measured energy reduction, AGI or consciousness claim is established.
+9. No SECE 10M/35M/2.02B checkpoint has been trained. No matched Transformer win, 100K context result, measured energy reduction, AGI or consciousness claim is established. The executable 35M Transformer opponent exists, but the executable 35M SECE forward graph and matched training run remain outstanding.
 10. External code/physics/adversarial/lifetime environments and tool adapters are deliberately deferred to the later environment phase.
 
 ## CI history
