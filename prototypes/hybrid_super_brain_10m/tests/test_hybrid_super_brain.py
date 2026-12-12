@@ -100,6 +100,13 @@ class TestHybridSuperBrain(unittest.TestCase):
         self.assertTrue(torch.allclose(full[:, 6:], suffix.logits, atol=3e-4, rtol=3e-4))
         self.assertEqual(suffix.anw_state.tick_count, 9)
 
+    def test_integrated_cached_continuation_requires_matching_anw_state(self):
+        model = HybridSuperBrain10M(self._integrated_config()).eval()
+        ids = torch.randint(0, model.config.vocab_size, (1, 5))
+        prefix = model(ids[:, :3], use_cache=True)
+        with self.assertRaisesRegex(ValueError, "matching resumable anw_state"):
+            model(ids[:, 3:], past_key_values=prefix.past_key_values, use_cache=True)
+
     def test_integrated_anw_retrieves_exact_memory_records(self):
         model = HybridSuperBrain10M(self._integrated_config()).eval()
         bank = BoundedEpisodicIndex(max_records=2)
