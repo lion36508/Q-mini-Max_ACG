@@ -129,3 +129,18 @@ The full-model target is now **approximately 2 billion parameters**. The 50M mil
 - [ ] Prototype hardware only after workload and accuracy requirements stabilize.
 - [ ] Measure wall-plug joules per equivalent task at matched quality and throughput.
 - [ ] Publish theoretical predictions separately from measured results.
+
+
+## Stage 10 — Autonomous Neural Workspace (ANW)
+
+- [ ] Implement explicit per-session state, reset/save/load and isolation.
+- [ ] Replace dense masked local attention with a verified block-sparse kernel; retain dense reference.
+- [ ] Add indexed episodic retrieval with exact payload resolution, provenance and persistent counts.
+- [ ] Implement exact top-k specialist selection and workspace broadcast tests.
+- [ ] Train predictive residual and metacognitive stop/abstain heads with calibration.
+- [ ] Add bounded prompt-free latent refinement and maximum-depth abstention.
+- [ ] Add scheduled one-tick idle heartbeat with user-controlled budget and no external actions.
+- [ ] Test memory immutability, versioned derived summaries and checkpoint recovery.
+- [ ] Integrate validated ANW at 50M, profile at 500M and scale to 2B only after ablations.
+
+Full contract: docs/AUTONOMOUS_NEURAL_WORKSPACE.md.
