@@ -238,6 +238,7 @@ class TestHybridSuperBrain(unittest.TestCase):
             **{
                 **base.__dict__,
                 "adaptive_depth": True,
+                "anw_max_reasoning_ticks": 4,
                 "refinement_ponder_loss_weight": 0.02,
                 "adaptive_halt_threshold": 0.95,
             }
