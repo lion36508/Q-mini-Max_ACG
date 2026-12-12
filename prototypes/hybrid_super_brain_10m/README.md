@@ -36,14 +36,14 @@ forward path; it does not introduce a second conversational agent.
 | Autobiographical continuity | Per-session latent identity vector plus a bounded chronological ring of derived event vectors and valence | Identity drift, event count, event ring and save/resume continuity |
 | Counterfactual imagination | Two to four learned latent transition branches, predicted value/risk selection and detached next-latent self-supervision | Branch scores, selected branch and counterfactual auxiliary loss |
 | Meta-attention | Causal salience accumulator, entropy/concentration estimate, persistent focus schema and focus-release trigger for sticky attention | Per-token attention entropy and attention-stuck score |
-| Social / embodied loop | Explicit per-actor observation slots and recurrent belief vectors; explicit predicted-vs-observed outcome feedback writes bounded session-local low-rank fast weights | Actor-specific belief state, fast-weight update count and reversible session snapshot |
+| Social / embodied loop | Explicit per-actor observation slots, recurrent belief vectors, next-observation prediction loss and explicit predicted-vs-observed outcome feedback for bounded session-local low-rank fast weights | Actor-specific belief state, social prediction loss, fast-weight update count and reversible session snapshot |
 
 ### How the loop is supplied
 
 The model never invents an external sensor reading or executes an action by itself.
 The caller supplies `social_observations` as `[batch, actors, d_model]` embeddings
 with a stable actor-slot mapping, and may supply `predicted_outcome` plus
-`observed_outcome` as `[batch, d_model]` feedback. Fast-weight updates are committed
+`observed_outcome` as `[batch, d_model]` feedback. The social-belief path has a separate self-supervised next-observation/reconstruction objective, exposed as `social_prediction_loss` and weighted by `cognitive_social_loss_weight`; this learns to track supplied actor embeddings, not to infer private mental states. Fast-weight updates are committed
 to the returned session state only after the current forward pass; the caller can
 retain a cloned pre-update state to roll them back. No terminal, robot, network or
 other actuator is invoked by this module. Actor slot ownership and session-state isolation remain the host application's responsibility.
