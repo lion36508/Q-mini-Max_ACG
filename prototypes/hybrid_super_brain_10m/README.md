@@ -50,7 +50,7 @@ other actuator is invoked by this module.
 
 The autobiographical ring stores derived latent summaries, not canonical source
 facts. Exact source text and provenance remain in the immutable episodic-memory
-store. The energy variable is a normalized compute-budget proxy, not a watt meter
+store. Treat every `CognitiveSessionState` as private to one caller/session; do not share it between concurrent users. Persistent attention sufficient statistics make chunked inference match one-shot processing, while event and fast-weight rings remain session-local. The energy variable is a normalized compute-budget proxy, not a watt meter
 or biological metabolism. The valence value is a control signal, not a measurement
 of pleasure, pain or felt experience. Curiosity is currently a novelty proxy; its
 relationship to useful information gain must be evaluated with real held-out tasks.
