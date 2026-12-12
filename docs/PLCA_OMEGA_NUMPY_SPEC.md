@@ -17,6 +17,12 @@ The environment, actor observations, evidence verifier, compute meter and
 scheduler remain external. The code does not own a background task or action
 channel.
 
+Mutable memory, actor beliefs, self state, focus and control signals are local to
+one PLCAOmegaBrain instance. Use one instance per concurrent session, or call
+`reset_session()` before reusing an instance for a different session. Reset
+clears session state but retains encoder, predictor and learned EP parameters.
+Concurrent session multiplexing is not implemented.
+
 ## Seven module contracts
 
 1. Neuromodulation: four bounded scalar control signals. Update sources are
@@ -26,16 +32,17 @@ channel.
    feedback and error no greater than the configured threshold. Repeated
    verified observations are required before use.
 3. Go/No-Go brake: output is approved only when every required evidence field
-   exists, is finite/in-range, meets thresholds and the caller marks the
-   evidence verified. This is an interface-level veto, not an anti-hallucination
-   theorem.
+   exists, is finite/in-range, meets thresholds and the caller passes a boolean
+   true verification flag. Truthy strings such as "false" are rejected. This
+   is an interface-level veto, not an anti-hallucination theorem.
 4. Other-mind state: one bounded, isolated vector per actor identifier.
    Belief updates require explicit observations; absence is represented by
    maximum uncertainty.
 5. Sleep and pruning: caller-authorized rest invokes one bounded cleanup tick.
    Fast-memory values below threshold are removed; remaining values decay.
-   Episodic salience is decayed and low-salience records are deleted. The
-   reference does not prune neural model weights.
+   Episodic salience is decayed and low-salience records are deleted. Conflict
+   and surprise controls decay after consolidation; physical energy is not
+   created by sleep. The reference does not prune neural model weights.
 6. Curiosity: boredom is updated from explicit information-gain input. When
    its threshold is crossed, the module asks the caller for candidates or ranks
    a supplied candidate pool by vector novelty. It has no language-question
@@ -79,9 +86,9 @@ input-size model.
 A prediction and event threshold are computed before a skip. Therefore an
 accepted skip does not have zero cost. No energy estimate is inferred from
 nonzero weights or a hand-selected operation multiplier. The caller may pass
-`measured_compute_cost` to an inference step; otherwise the energy-control state
-is unchanged by compute. External measurement must provide compute cost and
-any rest credit.
+`measured_compute_cost` to any inference step, including a reflex-cache hit;
+otherwise the energy-control state is unchanged by compute. External measurement
+must provide compute cost and any rest credit.
 
 ## Validation gates before any integration
 

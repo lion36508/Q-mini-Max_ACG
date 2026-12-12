@@ -186,6 +186,13 @@ class Homeostasis:
         self.boredom = 0.0
         self.steps = 0
 
+    def charge_compute_cost(self, measured_compute_cost: float) -> None:
+        """Apply an externally measured compute charge without changing other state."""
+        cost = float(measured_compute_cost)
+        if not math.isfinite(cost) or cost < 0:
+            raise ValueError("measured_compute_cost must be finite and non-negative")
+        self.energy = float(np.clip(self.energy - cost, 0.0, 1.0))
+
     def update(
         self,
         *,
@@ -200,7 +207,10 @@ class Homeostasis:
             raise ValueError("homeostasis inputs must be finite")
         if measured_compute_cost < 0 or granted_rest_credit < 0 or information_gain < 0:
             raise ValueError("cost, rest credit and information gain must be non-negative")
-        self.energy = float(np.clip(self.energy - measured_compute_cost + granted_rest_credit, 0.0, 1.0))
+        if surprise < 0 or conflict < 0:
+            raise ValueError("surprise and conflict must be non-negative")
+        self.charge_compute_cost(measured_compute_cost)
+        self.energy = float(np.clip(self.energy + granted_rest_credit, 0.0, 1.0))
         self.surprise = float(np.clip(0.75 * self.surprise + 0.25 * surprise, 0.0, 1.0))
         self.conflict = float(np.clip(0.75 * self.conflict + 0.25 * conflict, 0.0, 1.0))
         self.boredom = float(np.clip(0.9 * self.boredom + 0.1 * (1.0 - min(1.0, information_gain)), 0.0, 1.0))
@@ -331,7 +341,11 @@ class CerebellumReflexCache:
         prediction_error: float,
         feedback_verified: bool,
     ) -> bool:
-        if not feedback_verified:
+        if not isinstance(feedback_verified, (bool, np.bool_)) or not bool(feedback_verified):
+            return False
+        try:
+            prediction_error = float(prediction_error)
+        except (TypeError, ValueError):
             return False
         if not math.isfinite(prediction_error) or prediction_error < 0 or prediction_error > self.max_error:
             return False
@@ -390,7 +404,7 @@ class GoNoGoBrake:
                 normalized[name] = _unit_interval(name, float(value))
             except (TypeError, ValueError):
                 reasons.append(f"invalid_{name}")
-        if not evidence_verified:
+        if not isinstance(evidence_verified, (bool, np.bool_)) or not bool(evidence_verified):
             reasons.append("evidence_not_verified")
         checks = {
             "confidence": lambda x: x >= self.thresholds["confidence"],
@@ -658,6 +672,8 @@ class PLCAOmegaBrain:
 
         cached = self.reflex.lookup(x)
         if cached is not None:
+            # Reflex hits still consume hashing, lookup and evidence-gate compute.
+            self.homeostasis.charge_compute_cost(measured_compute_cost)
             gate = self.brake.evaluate(confidence=confidence, evidence_coverage=evidence_coverage,
                                        uncertainty=uncertainty, risk=risk, contradiction=contradiction,
                                        evidence_verified=evidence_verified)
@@ -804,9 +820,36 @@ class PLCAOmegaBrain:
         prediction_error: float,
         feedback_verified: bool,
     ) -> bool:
-        return self.reflex.record_feedback(observation, accepted_latent,
+        latent = _finite_vector("accepted_latent", accepted_latent, self.d_model)
+        return self.reflex.record_feedback(observation, latent,
                                            prediction_error=prediction_error,
                                            feedback_verified=feedback_verified)
+
+    def reset_session(self) -> None:
+        """Clear per-session state while preserving shared learned parameters.
+
+        Use one PLCAOmegaBrain instance per concurrent session. Before reusing an
+        instance for a different session, call this method. Encoder, predictor
+        and learned EP output weights are retained; caches, memories, actor
+        beliefs, self state, focus, momentum and control signals are cleared.
+        """
+        self.z.fill(0.0)
+        self.p.fill(0.0)
+        self.self_model.fill(0.0)
+        self.last_proposal.fill(0.0)
+        self.fast_memory.matrix.fill(0.0)
+        self.episodic.keys.fill(0.0)
+        self.episodic.values.fill(0.0)
+        self.episodic.salience.fill(0.0)
+        self.episodic.count = 0
+        self.reflex.entries.clear()
+        self.other_minds.states.clear()
+        self.chemistry = Neuromodulators()
+        self.homeostasis = Homeostasis()
+        self.curiosity.boredom = 0.0
+        self.attention_schema.focus.fill(0.0)
+        self.attention_schema.previous_position = None
+        self.attention_schema.escapes = 0
 
     def learn_equilibrium(self, target: np.ndarray, *, beta: float = 0.05,
                           learning_rate: float = 0.05) -> dict:
@@ -831,7 +874,7 @@ class PLCAOmegaBrain:
         candidate_observations: Iterable[np.ndarray] | None = None,
     ) -> dict:
         """One explicit scheduler call; there is no self-running heartbeat."""
-        if not scheduler_granted:
+        if not isinstance(scheduler_granted, (bool, np.bool_)) or not bool(scheduler_granted):
             return {"event": "NO_SCHEDULER_GRANT", "sleep_executed": False}
         if rest_credit < 0 or not math.isfinite(rest_credit):
             raise ValueError("rest_credit must be finite and non-negative")
@@ -854,8 +897,12 @@ class PLCAOmegaBrain:
         pruned = self.fast_memory.sleep_prune(threshold=0.04, survivor_decay=0.96)
         removed = self.episodic.sleep_consolidate_and_prune(decay=0.9, min_salience=0.02)
         self.p.fill(0.0)
+        # Consolidation reduces accumulated conflict/surprise without creating energy.
+        self.homeostasis.conflict *= 0.5
+        self.homeostasis.surprise *= 0.6
         return {"pruned_fast_memory_values": pruned, "episodic_records_removed": removed,
-                "energy": self.homeostasis.energy, "note": "no automatic energy recharge"}
+                "energy": self.homeostasis.energy, "conflict": self.homeostasis.conflict,
+                "surprise": self.homeostasis.surprise, "note": "no automatic energy recharge"}
 
 
 __all__ = [

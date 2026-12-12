@@ -59,12 +59,16 @@ proof that a prediction is correct.
 
 ## Session and safety boundary
 
-The module has no autonomous scheduler, process loop, network access, tools, filesystem access or actuators. scheduler_tick does nothing unless scheduler_granted=True. A sleep call does not manufacture energy. Actor observations, feedback verification, output confidence and risk evidence are all caller inputs. Keep these interfaces behind a trusted environment adapter in any future integration.
+The module has no autonomous scheduler, process loop, network access, tools, filesystem access or actuators. scheduler_tick requires an actual boolean scheduler grant; truthy strings do not grant execution. A sleep call does not manufacture energy. It decays stored conflict/surprise after cleanup, while energy changes only through measured compute cost or explicit rest credit.
+
+**Session isolation:** mutable latent state, fast/episodic memory, reflex cache, actor beliefs, focus and control signals belong to one PLCAOmegaBrain instance. Use a separate instance for each concurrent session. Before reusing an instance for a different session, call `reset_session()`; it clears the per-session state while retaining encoder/predictor and learned EP parameters. The prototype does not provide concurrent multi-session state multiplexing.
+
+Actor observations, feedback verification, output confidence and risk evidence are all caller inputs. Verification flags must be booleans; a string such as `"false"` is not accepted as verification. Reflex-hit computation is charged using the caller-supplied `measured_compute_cost`, like the other inference paths. Keep these interfaces behind a trusted environment adapter in any future integration.
 
 No language model, tokenizer, real-world action policy, training dataset, trained checkpoint, model-quality benchmark, hardware-power measurement or consciousness claim is included.
 
 ## Test coverage
 
-The unit tests check five-symbol integer arithmetic against an integer oracle, memory correction and separate decay/write-strength controls, verified reflex eligibility, fail-closed output gating, actor-state isolation, explicit curiosity candidate requirements, bounded attention escape, frozen-memory counterfactual rollouts, damped-oscillator stability, measured runtime energy input, branch weights, EP loss reduction and EP gradient parity with the analytic quadratic gradient.
+The unit tests check five-symbol integer arithmetic against an integer oracle, memory correction and separate decay/write-strength controls, strict boolean verification, verified reflex eligibility and reflex-path energy accounting, fail-closed output gating, actor-state isolation, session reset/parameter retention, sleep conflict recovery without energy creation, scheduler-grant typing, explicit curiosity candidate requirements, bounded attention escape, frozen-memory counterfactual rollouts, damped-oscillator stability, measured runtime energy input, branch weights, EP loss reduction and EP gradient parity with the analytic quadratic gradient.
 
 Passing these tests establishes only that the tested reference contracts behave as specified. It does not establish task quality, biological fidelity, hallucination elimination, energy savings or production readiness.
