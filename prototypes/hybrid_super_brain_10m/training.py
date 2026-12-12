@@ -75,6 +75,8 @@ class DataManifest:
     train_sha256: str
     validation_path: Path
     validation_sha256: str
+    test_path: Path
+    test_sha256: str
     manifest_sha256: str
 
     @classmethod
@@ -82,8 +84,8 @@ class DataManifest:
         manifest_path = Path(path).expanduser().resolve()
         raw_bytes = manifest_path.read_bytes()
         raw = json.loads(raw_bytes.decode("utf-8"))
-        if raw.get("schema_version") != 1:
-            raise ValueError("unsupported tokenized-data manifest schema")
+        if raw.get("schema_version") != 2:
+            raise ValueError("unsupported tokenized-data manifest schema; expected version 2 with train/validation/test splits")
         vocab_size = raw.get("vocab_size")
         pad_token_id = raw.get("pad_token_id")
         if not isinstance(vocab_size, int) or isinstance(vocab_size, bool) or vocab_size <= 8:
@@ -134,7 +136,7 @@ class DataManifest:
             raise ValueError("manifest files section is missing")
         base = manifest_path.parent
         resolved: dict[str, tuple[Path, str]] = {}
-        for split in ("train", "validation"):
+        for split in ("train", "validation", "test"):
             item = files.get(split)
             if not isinstance(item, dict):
                 raise ValueError(f"manifest {split} file entry is missing")
@@ -150,8 +152,8 @@ class DataManifest:
             if verify_files and sha256_file(resolved_path) != expected_hash:
                 raise ValueError(f"{split} data file SHA-256 does not match manifest")
             resolved[split] = (resolved_path, expected_hash)
-        if resolved["train"][0] == resolved["validation"][0]:
-            raise ValueError("train and validation must be separate files")
+        if len({item[0] for item in resolved.values()}) != 3:
+            raise ValueError("train, validation and test must be three separate files")
         return cls(
             path=manifest_path,
             vocab_size=vocab_size,
@@ -169,6 +171,8 @@ class DataManifest:
             train_sha256=resolved["train"][1],
             validation_path=resolved["validation"][0],
             validation_sha256=resolved["validation"][1],
+            test_path=resolved["test"][0],
+            test_sha256=resolved["test"][1],
             manifest_sha256=hashlib.sha256(raw_bytes).hexdigest(),
         )
 
@@ -756,7 +760,9 @@ class PrototypeTrainer:
             torch.cuda.set_rng_state_all(cuda_state)
 
 
-def build_datasets(manifest: DataManifest, block_size: int) -> tuple[TokenizedJsonlDataset, TokenizedJsonlDataset]:
+def build_datasets(
+    manifest: DataManifest, block_size: int
+) -> tuple[TokenizedJsonlDataset, TokenizedJsonlDataset, TokenizedJsonlDataset]:
     train = TokenizedJsonlDataset(
         manifest.train_path, block_size=block_size,
         vocab_size=manifest.vocab_size, pad_token_id=manifest.pad_token_id,
@@ -765,9 +771,21 @@ def build_datasets(manifest: DataManifest, block_size: int) -> tuple[TokenizedJs
         manifest.validation_path, block_size=block_size,
         vocab_size=manifest.vocab_size, pad_token_id=manifest.pad_token_id,
     )
-    overlap = train.document_ids.intersection(validation.document_ids)
-    if overlap:
-        raise ValueError(
-            f"train/validation document leakage detected ({len(overlap)} overlapping IDs)"
-        )
-    return train, validation
+    test = TokenizedJsonlDataset(
+        manifest.test_path, block_size=block_size,
+        vocab_size=manifest.vocab_size, pad_token_id=manifest.pad_token_id,
+    )
+    split_ids = {
+        "train": train.document_ids,
+        "validation": validation.document_ids,
+        "test": test.document_ids,
+    }
+    names = tuple(split_ids)
+    for i, left in enumerate(names):
+        for right in names[i + 1:]:
+            overlap = split_ids[left].intersection(split_ids[right])
+            if overlap:
+                raise ValueError(
+                    f"{left}/{right} document leakage detected ({len(overlap)} overlapping IDs)"
+                )
+    return train, validation, test
