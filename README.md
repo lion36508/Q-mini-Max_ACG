@@ -1,7 +1,7 @@
 # Q-mini Max — Adaptive Cognitive Intelligence Research
 
 **Project:** Q-mini Max (ACG)  
-**First model target:** one integrated **50-million-parameter cognitive brain (EVO-Core 50M)**  
+**Full-model target:** one integrated **approximately 2-billion-parameter (2B) cognitive model**  
 **Current stage:** research-code migration and architecture specification  
 **License:** Apache-2.0 for the migrated Q-mini_QPR code and original project material, subject to the notices in `LICENSE` and each upstream artifact.
 
@@ -9,7 +9,7 @@ Q-mini Max is an open research-engineering project exploring a compact, recurren
 
 The goal is to build and measure one coherent cognitive model—not to assemble multiple autonomous agents. A second agent is explicitly out of scope for the first model and will only be considered later if experiments demonstrate a real need.
 
-> **Research status, not a capability claim:** this repository now contains migrated Q-mini_QPR research code, tests, notebooks and technical documents. The new 50M EVO-Core is a target specification, not yet a completed, trained or benchmark-validated model. There is no claim of AGI, consciousness, human-level ability, superiority to frontier models, or production readiness.
+> **Research status, not a capability claim:** this repository now contains migrated Q-mini_QPR research code, tests, notebooks and technical documents. The 2B Q-mini Max is the final target. 10M is the engineering test-bed, 50M an integration checkpoint and 500M a scaling checkpoint—not the final model. There is no claim of AGI, consciousness, human-level ability, superiority to frontier models, or production readiness.
 
 ## What we are building first
 
@@ -148,3 +148,10 @@ The intent is to preserve useful biological ideas—recurrent processing, distri
 A first runnable **10.14M-parameter test-bed** is available under [`prototypes/hybrid_super_brain_10m/`](prototypes/hybrid_super_brain_10m/README.md). It explores causal GQA/SDPA, exact SQLite-backed episodic key-value storage, a rational information-value gate, bounded 1–4-step latent refinement, exact arithmetic and optional five-symbol fake quantization.
 
 The prototype includes unit tests, a CPU smoke test, a latency benchmark and a [Google Colab notebook](prototypes/hybrid_super_brain_10m/colab/Hybrid-Super-Brain-10M-Smoke-Test.ipynb). It is an **untrained engineering test-bed**, not the main model and not a consciousness claim. The project’s first full model target remains the single integrated EVO-Core 50M. See the prototype README for limitations and reproducible commands.
+
+
+## 2B Neural Physics Stack
+
+The final Q-mini Max target is approximately **2B parameters**. Its proposed architecture combines fixed-window causal attention, indexed Top-K episodic retrieval, a bounded global workspace, predictive/event-driven conditional compute, versioned five-symbol low-bit weights, fast context-local plasticity, exact arithmetic and a causal world model.
+
+Compute-in-memory and neuromorphic silicon are future hardware co-design targets, not capabilities of the current GPU prototype. See [Q-mini Max 2B — Neural Physics and Energy Architecture](docs/QMINI_MAX_2B_PHYSICS_STACK.md). Theoretical savings from different layers must not be multiplied as if they were independent.

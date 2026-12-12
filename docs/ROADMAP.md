@@ -104,3 +104,28 @@ The consciousness program and performance scorecard are documented in `docs/CONS
 - [ ] Compare against the attention-free QZ1 baseline at matched parameter count and task quality.
 
 The 10M test-bed is an internal architecture experiment. It does not replace the 50M EVO-Core primary target.
+
+
+## Updated final target — Q-mini Max 2B
+
+The full-model target is now **approximately 2 billion parameters**. The 50M milestone is an integration checkpoint only. The 500M milestone tests scaling; neither is the final model. See `docs/QMINI_MAX_2B_PHYSICS_STACK.md`.
+
+## Stage 8 — 2B physics-aware architecture freeze
+
+- [ ] Finalize local attention windows (128/256), Top-K retrieval (16/32) and router budget.
+- [ ] Compare dense SDPA/FlashAttention with sparse attention at matched quality.
+- [ ] Measure KV cache bytes/token and memory traffic on target hardware.
+- [ ] Finalize five-symbol archive version and scale metadata; never mix codebooks.
+- [ ] Implement event gating with control/idle energy measured.
+- [ ] Freeze global workspace, fast-weight and exact-memory contracts.
+- [ ] Produce exact 2B parameter and weight-payload ledger.
+
+## Stage 9 — hardware and energy co-design
+
+- [ ] Establish end-to-end GPU baseline first.
+- [ ] Build a disjoint category energy ledger; do not multiply overlapping ratios.
+- [ ] Benchmark add/shift low-bit kernels against BF16/INT8/INT4.
+- [ ] Simulate CIM crossbars with ADC/DAC, noise, drift, calibration and array constraints.
+- [ ] Prototype hardware only after workload and accuracy requirements stabilize.
+- [ ] Measure wall-plug joules per equivalent task at matched quality and throughput.
+- [ ] Publish theoretical predictions separately from measured results.

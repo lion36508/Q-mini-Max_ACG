@@ -2,9 +2,9 @@
 
 **Project:** Q-mini Max / Adaptive Cognitive Intelligence (ACG)  
 **Model:** EVO-Core 50M  
-**Target size:** approximately 50,000,000 trainable parameters  
+**Target size:** approximately 50,000,000 trainable parameters for an intermediate integration checkpoint  
 **Scope:** one integrated Brain; no second agent in this phase  
-**Status:** design target; implementation and parameter ledger are pending
+**Status:** intermediate checkpoint only; final Q-mini Max target is approximately 2B parameters
 
 ## 1. Mission
 
@@ -182,3 +182,6 @@ Digital alternatives to test include larger indexed episodic stores, fast exact 
 ## 14. New acceptance gates
 
 Before calling EVO-Core “fast,” publish hardware-tagged p50/p95 first-token and per-token latency, throughput, energy, memory, quality and matched-baseline measurements. Before describing it as implementing a consciousness theory, publish the corresponding preregistered predictions, ablations, replications and limitations. A consciousness percentage or a self-report is not acceptable evidence.
+
+
+> **Project target update:** this 50M design is now an intermediate integration checkpoint, not the final model. The authoritative 2B architecture and energy plan is [Q-mini Max 2B — Neural Physics and Energy Architecture](QMINI_MAX_2B_PHYSICS_STACK.md).
