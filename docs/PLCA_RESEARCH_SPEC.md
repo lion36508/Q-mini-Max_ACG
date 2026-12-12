@@ -50,6 +50,31 @@ A first candidate Hamiltonian is
 
 Here \(G\succ0\) is a mass/metric matrix. \(C_{\rm compute}\) is an engineering resource regularizer, not automatically a thermodynamic potential. The coefficients and units must be calibrated or explicitly treated as dimensionless research hyperparameters.
 
+
+### 3.1 One cognitive trajectory objective
+
+To make “least cognitive action” operational, define one finite-horizon objective over admissible trajectories and controller choices:
+
+\[
+\boxed{
+\mathcal J_{\rm PLCA}[\Psi,u]
+=\Phi_T(\Psi_T)
++\int_0^T\!
+\left[
+\ell_{\rm pred}
++\lambda_M\ell_{\rm mem}
++\lambda_h\ell_{\rm homeo}
++\lambda_u\ell_{\rm uncertainty}
++\lambda_c C_{\rm compute}
++\lambda_r\mathcal R
+\right]d\tau .
+}
+\]
+
+The admissible trajectory must satisfy the latent dynamics below plus the declared bounded update maps for \(M,a,I,h,\mathcal E\). The control \(u\) contains bounded branch, focus and compute-allocation choices. The terminal term \(\Phi_T\) scores task completion, evidence coverage and unresolved uncertainty. Coefficients are explicit trade-offs that require ablation; do not silently call dimensionless penalties joules.
+
+The engineering proposal is to minimize this single objective over a finite compute horizon. Its latent mechanical subproblem is described by the phase-space action below. This distinction matters: the optimization objective unifies the design, while Rayleigh friction, discrete writes and externally granted rest ticks make the actual runtime a driven dissipative hybrid system—not a new conservative physical law.
+
 For the reversible latent subsystem, use the canonical equations:
 
 \[
