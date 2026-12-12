@@ -16,6 +16,7 @@
 - ANW runtime primitives: explicit per-session state, bounded O(T·W) local causal attention, exact specialist top-k, calibrated-confidence abstention, bounded exact-payload episodic retrieval, and scheduler-authorized single-tick replay.
 - Connected ANW sequence path: each token passes through local causal attention, then bounded recurrent workspace updates; optional episodic retrieval returns exact source records and feeds a separate latent memory context into the workspace. Its rolling W−1 attention KV cache is part of the caller-owned session state, supports save/resume between chunks, and is checked against one-shot sequence processing.
 - Optional single-model fusion: set `HybridConfig(enable_anw=True, ...)` to place ANW inside the same `HybridSuperBrain10M` forward path, sharing the token embedding and language-model output head. Per-token workspace/self-state traces are fused at the matching token position to preserve causal isolation; no second dialogue agent is introduced.
+- Bounded latent ticks: `reasoning_steps` controls both shared-weight refinement and the ANW workspace update count (subject to `anw_max_reasoning_ticks`). With ANW enabled, training adds `anw_prediction_loss_weight × mean(prediction_residual)` to next-token cross-entropy; the component losses are exposed separately in `HybridOutput`.
 - CPU tests for causal isolation, cache equivalence, state persistence/isolation, episodic immutability, calibration gates, finite gradients and arithmetic.
 
 ## Default size
@@ -42,6 +43,7 @@ Colab notebook: [Hybrid-Super-Brain-10M-Smoke-Test.ipynb](colab/Hybrid-Super-Bra
 - Episodic retrieval scans a hard-capped vector bank in O(M·d); this is bounded search, not a sublinear ANN index.
 - The current sequence-to-memory adapter queries the capped index synchronously on CPU; accelerator-scale retrieval needs a separately profiled device-resident or ANN index.
 - Confidence abstains until a trained confidence head is calibrated on held-out correctness labels and evidence is present. Calibration alone does not prove an answer true.
+- The ANW residual objective is a one-step workspace prediction-error proxy, not a complete variational free-energy objective. Its usefulness must be demonstrated by ablations and held-out task metrics; the confidence head also requires training and separate calibration.
 - Canonical episode payloads are immutable; derived summaries are versioned separately.
 - Heartbeat permission is an explicit one-tick budget token; this module does not run a background process or execute tools.
 - Five-symbol fake quantization is not a packed kernel and does not demonstrate energy savings.
