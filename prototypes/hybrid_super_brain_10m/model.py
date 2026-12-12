@@ -281,6 +281,10 @@ class HybridSuperBrain10M(nn.Module):
         old_cache = tuple(past_key_values or ())
         if old_cache and len(old_cache) != len(self.layers):
             raise ValueError("past_key_values length must match number of layers")
+        if self.anw is not None and old_cache and anw_state is None:
+            raise ValueError(
+                "ANW-enabled continuation requires the matching resumable anw_state"
+            )
         past_len = old_cache[0][0].shape[-2] if old_cache else 0
         if past_len + input_ids.shape[1] > c.max_seq_len:
             raise ValueError("sequence plus cache exceeds max_seq_len")
