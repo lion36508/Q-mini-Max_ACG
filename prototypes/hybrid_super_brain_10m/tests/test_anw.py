@@ -66,7 +66,7 @@ class TestANWRuntime(unittest.TestCase):
             full_encoded, full_state, _, _ = module.encode_sequence(
                 sequence, module.initial_state(2)
             )
-            _, first_state, _, _ = module.encode_sequence(
+            first_encoded, first_state, _, _ = module.encode_sequence(
                 sequence[:, :4], module.initial_state(2)
             )
         with tempfile.TemporaryDirectory() as directory:
@@ -76,12 +76,6 @@ class TestANWRuntime(unittest.TestCase):
         with torch.no_grad():
             second_encoded, resumed_state, _, _ = module.encode_sequence(
                 sequence[:, 4:], resumed_state
-            )
-        combined = torch.cat((module.local_attention(sequence[:, :0]), second_encoded), dim=1) if False else None
-        # Recompute the first chunk's encoded outputs and compare the combined stream.
-        with torch.no_grad():
-            first_encoded, _, _, _ = module.encode_sequence(
-                sequence[:, :4], module.initial_state(2)
             )
         combined = torch.cat((first_encoded, second_encoded), dim=1)
         self.assertTrue(torch.allclose(full_encoded, combined, atol=1e-6, rtol=1e-6))
