@@ -9,6 +9,7 @@
 - Causal Grouped-Query Attention using PyTorch SDPA, RoPE and compact KV caching.
 - SwiGLU feed-forward blocks and tied token embeddings.
 - Shared-weight adaptive latent refinement, bounded to 1–4 steps.
+- Optional Adaptive Computation Time (ACT): with `HybridConfig(adaptive_depth=True)`, training uses differentiable halting weights plus a configurable ponder cost; evaluation uses the learned halt threshold and a hard maximum depth. The legacy fixed-depth path remains the default for backward compatibility.
 - Optional five-symbol straight-through fake quantization with QZ1 codebook `{-1.5, -0.5, 0, +0.5, +1.5}`. This is not a packed low-bit inference kernel.
 - SQLite exact UTF-8 key/value memory with SHA-256 integrity checks, conflict protection and deletion.
 - Rational memory gate using explicit novelty, usefulness and confidence inputs.
@@ -17,6 +18,7 @@
 - Connected ANW sequence path: each token passes through local causal attention, then bounded recurrent workspace updates; optional episodic retrieval returns exact source records and feeds a separate latent memory context into the workspace. Its rolling W−1 attention KV cache is part of the caller-owned session state, supports save/resume between chunks, and is checked against one-shot sequence processing.
 - Optional single-model fusion: set `HybridConfig(enable_anw=True, ...)` to place ANW inside the same `HybridSuperBrain10M` forward path, sharing the token embedding and language-model output head. Per-token workspace/self-state traces are fused at the matching token position to preserve causal isolation; no second dialogue agent is introduced.
 - Bounded latent ticks: `reasoning_steps` controls both shared-weight refinement and the ANW workspace update count (subject to `anw_max_reasoning_ticks`). With ANW enabled, training adds `anw_prediction_loss_weight × mean(prediction_residual)` to next-token cross-entropy; the component losses are exposed separately in `HybridOutput`.
+- ACT exposes per-step halt logits, per-example expected refinement depth, the number of steps actually executed, and a ponder loss; the trainer logs expected depth and executed-step maxima alongside language metrics.
 - Supervised confidence head: the ANW confidence monitor emits per-token logits. During next-token training, its default target is whether the detached next-token argmax was correct; reviewed correctness labels can instead be supplied as `confidence_targets` with shape `[batch, sequence_length - 1]`. Masked `-100` language targets are excluded. `anw_confidence_loss_weight × BCEWithLogits` is added to the total objective, and confidence logits/loss are exposed separately for held-out calibration.
 - The ANW predictive-residual auxiliary loss is aligned to next-token targets and masks `-100` padding positions; raw per-token residuals remain available separately for diagnostics.
 - CPU tests for causal isolation, cache equivalence, state persistence/isolation, episodic immutability, calibration gates, finite gradients and arithmetic.
@@ -29,6 +31,8 @@ Default language-model configuration: **10,144,645 trainable parameters** (gener
 ## Reproducible training and recovery
 
 The prototype now includes a small training engine in training.py and a CLI in train.py. It accepts pre-tokenized JSONL only; it does not download data, train a tokenizer or bundle a dataset. Before training, build a provenance manifest as specified in DATA_FORMAT.md. The loader verifies SHA-256 hashes for the tokenizer and data files, checks token ranges, requires unique document IDs and rejects train/validation document overlap. It builds a compact byte-offset index for JSONL documents and reads token blocks lazily, rather than retaining the full corpus as Python tensors in RAM. The index stores hashed document IDs for train/validation leakage checks and fails if the source file changes during or after indexing.
+
+For a separate adaptive-depth experiment, use the paired files `configs/hybrid_super_brain_10m_anw_adaptive.json` and `configs/train_gpu_adaptive.json`. This runs up to four latent refinement steps during soft-halting training; evaluation can stop earlier using the learned per-depth halt policy. Training therefore costs up to four refinements per token, so profile GPU memory and throughput before a long run. The adaptive mode is opt-in; the standard model config remains fixed-depth until task-quality and compute trade-offs are measured.
 
 Example from this directory:
 
@@ -90,7 +94,6 @@ Colab notebooks: [CPU/GPU smoke test](colab/Hybrid-Super-Brain-10M-Smoke-Test.ip
 - The sliding-window ANW kernel avoids a dense T×T score matrix, but it is an unfused correctness reference with O(B·H·T·W·D_head) temporary activation storage. It is not claimed to be faster than FlashAttention/FlexAttention. Its rolling cache only preserves the local attention window; it is not an unlimited long-term context store.
 - Episodic retrieval scans a hard-capped vector bank in O(M·d); this is bounded search, not a sublinear ANN index.
 - The current sequence-to-memory adapter queries the capped index synchronously on CPU; accelerator-scale retrieval needs a separately profiled device-resident or ANN index.
-- The unified inference-state bundle validates model configuration and cache shapes, but does not hash the full model tensor weights. Resume it only with the exact same model checkpoint; persistent episodic records remain a separate file.
 - The unified inference-state bundle validates model configuration and cache shapes, but does not hash the full model tensor weights. Resume it only with the exact same model checkpoint; persistent episodic records remain a separate file.
 - Confidence abstains until the confidence head has been trained from correctness targets and then calibrated on a disjoint held-out set with `ConfidenceCalibrator`; evidence is still required. Training-time self-correctness targets are not a substitute for held-out calibration, and calibration alone does not prove an answer true.
 - The ANW residual objective is a one-step workspace prediction-error proxy, not a complete variational free-energy objective. Its usefulness must be demonstrated by ablations and held-out task metrics; the confidence head also requires training and separate calibration.
