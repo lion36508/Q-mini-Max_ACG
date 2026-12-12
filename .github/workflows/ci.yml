@@ -125,6 +125,8 @@ jobs:
           python-version: "3.12"
       - name: Install NumPy only
         run: python -m pip install --no-cache-dir "numpy>=1.24"
+      - name: Install NumPy only
+        run: python -m pip install --no-cache-dir "numpy>=1.24"
       - name: Compile reference and tests
         working-directory: prototypes/plca_omega_numpy
         run: python -m compileall -q plca_omega_brain.py tests
@@ -154,3 +156,28 @@ jobs:
       - name: Run end-to-end planning demo
         working-directory: prototypes/causal_world_model
         run: python run_demo.py
+
+
+  sece-omega-core:
+    name: SECE-Ω core prototype
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install CPU PyTorch
+        run: python -m pip install --no-cache-dir "torch>=2.2" --extra-index-url https://download.pytorch.org/whl/cpu
+      - name: Compile SECE prototype and tests
+        run: python -m compileall -q prototypes/sece_omega_core
+      - name: Run SECE correctness tests
+        working-directory: prototypes/sece_omega_core
+        run: python -m unittest discover -s tests -v
+      - name: Run CPU benchmark smoke test
+        working-directory: prototypes/sece_omega_core
+        run: python benchmark.py --device cpu --seq-len 128 --batch-size 1 --d-model 64 --warmup 0 --iterations 1 --plasticity-batch 8
