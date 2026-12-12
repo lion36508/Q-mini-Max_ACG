@@ -300,6 +300,7 @@ class TickDiagnostics:
     selected_specialists: Tensor
     workspace_summary: Tensor
     self_state: Tensor
+    confidence_logit: Tensor
 
 
 @dataclass(frozen=True)
@@ -396,8 +397,9 @@ class ANWCore(nn.Module):
             attention_key_cache=state.attention_key_cache,
             attention_value_cache=state.attention_value_cache,
         )
+        confidence_logit = self.confidence_head(new_self_state).squeeze(-1)
         return next_state, TickDiagnostics(
-            residual, delta, selected, new_pool, new_self_state
+            residual, delta, selected, new_pool, new_self_state, confidence_logit
         )
 
     def encode_sequence(
@@ -455,6 +457,7 @@ class ANWCore(nn.Module):
                 diagnostic.selected_specialists,
                 diagnostic.workspace_summary,
                 diagnostic.self_state,
+                diagnostic.confidence_logit,
             ))
         current_state = ANWSessionState(
             workspace=current_state.workspace,
