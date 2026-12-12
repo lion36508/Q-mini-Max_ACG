@@ -13,12 +13,13 @@ A run directory contains:
 - a tokenizer artifact such as tokenizer.json
 - train.jsonl
 - validation.jsonl
+- test.jsonl
 
-The manifest fingerprints each artifact and records dataset provenance:
+The version-2 manifest fingerprints each artifact and records dataset provenance. It requires three disjoint document-level splits: training, validation (for checkpoint selection) and test (evaluated once after training):
 
 ~~~json
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "vocab_size": 6144,
   "pad_token_id": 0,
   "dataset": {
@@ -42,13 +43,17 @@ The manifest fingerprints each artifact and records dataset provenance:
     "validation": {
       "path": "validation.jsonl",
       "sha256": "64 lowercase hexadecimal characters"
+    },
+    "test": {
+      "path": "test.jsonl",
+      "sha256": "64 lowercase hexadecimal characters"
     }
   }
 }
 ~~~
 
 The hash placeholders above are not valid values; replace them with SHA-256 values
-computed from the exact files. Training refuses missing files or hash mismatches.
+computed from the exact files. Training refuses missing files or hash mismatches, and it rejects any document_id that overlaps between train, validation and test.
 
 ## JSONL records
 
@@ -59,7 +64,7 @@ One line represents one complete document or conversation group:
 ~~~
 
 document_id must be a non-empty stable identifier and unique within each split.
-The training and validation document-ID sets must be disjoint. Avoid placing personal
+The train, validation and test document-ID sets must be pairwise disjoint. Avoid placing personal
 identifiers in document IDs; use opaque IDs.
 
 All token IDs must be integers in [0, vocab_size). Each document is chunked
