@@ -4,6 +4,7 @@ import unittest
 import torch
 
 from model import HybridConfig, HybridSuperBrain10M, five_symbol_ste
+from anw import ANWConfig, ANWCore, BoundedEpisodicIndex
 from memory import ExactHippocampus, RationalMemoryGate, MemoryConflictError
 from alu import ExactALU, ALULimitError
 
@@ -100,7 +101,6 @@ class TestHybridSuperBrain(unittest.TestCase):
         self.assertEqual(suffix.anw_state.tick_count, 9)
 
     def test_integrated_anw_retrieves_exact_memory_records(self):
-        from anw import BoundedEpisodicIndex
         model = HybridSuperBrain10M(self._integrated_config()).eval()
         bank = BoundedEpisodicIndex(max_records=2)
         bank.add(
@@ -121,9 +121,7 @@ class TestHybridSuperBrain(unittest.TestCase):
             n_kv_heads=2, ffn_dim=64, refinement_dim=16,
         ))
         ids = torch.randint(0, model.config.vocab_size, (1, 4))
-        state = __import__("anw").ANWCore(
-            __import__("anw").ANWConfig(d_model=32, n_heads=4)
-        ).initial_state(1)
+        state = ANWCore(ANWConfig(d_model=32, n_heads=4)).initial_state(1)
         with self.assertRaises(ValueError):
             model(ids, anw_state=state)
 
