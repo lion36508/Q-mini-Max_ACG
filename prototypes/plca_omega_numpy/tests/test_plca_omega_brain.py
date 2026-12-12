@@ -222,6 +222,14 @@ class IntegratedBrainTests(unittest.TestCase):
         self.assertTrue(result["approved"])
         self.assertIsNotNone(result["proposal"])
 
+    def test_measured_runtime_cost_drives_energy_not_operation_guess(self):
+        brain = PLCAOmegaBrain(d_in=4, d_model=8, n_heads=2, d_out=3, seed=6)
+        result = brain.perceive_and_think(
+            np.array([4.0, -3.0, 2.0, 5.0], dtype=np.float32),
+            measured_compute_cost=0.25, max_ticks=1,
+        )
+        self.assertEqual(result["energy_control"], 0.75)
+
     def test_scheduler_is_explicit_and_sleep_does_not_claim_automatic_recharge(self):
         brain = PLCAOmegaBrain(d_in=4, d_model=8, n_heads=2, d_out=3)
         blocked = brain.scheduler_tick(scheduler_granted=False)
