@@ -121,6 +121,34 @@ class TestHybridSuperBrain(unittest.TestCase):
             out_a[:, :-1], out_b[:, :-1], atol=1e-5, rtol=1e-5
         ))
 
+    def test_social_observation_causal_streaming_resume_matches_one_shot(self):
+        torch.manual_seed(804)
+        model = HybridSuperBrain10M(self._cognitive_config()).eval()
+        ids = torch.randint(0, model.config.vocab_size, (1, 10))
+        social = torch.randn(1, 2, model.config.d_model)
+        actor_mask = torch.tensor([[True, True]])
+        with torch.inference_mode():
+            full = model(
+                ids, social_observations=social,
+                social_actor_mask=actor_mask, use_cache=False,
+            ).logits
+            prefix = model(ids[:, :6], use_cache=True)
+            resumed = model(
+                ids[:, 6:], inference_state=prefix.inference_state,
+                social_observations=social,
+                social_actor_mask=actor_mask,
+                use_cache=True,
+            )
+        self.assertTrue(torch.allclose(
+            full[:, 6:], resumed.logits, atol=5e-4, rtol=5e-4
+        ))
+        self.assertEqual(
+            int(resumed.inference_state.cognitive_state.actor_active.sum()), 2
+        )
+        self.assertEqual(
+            int(resumed.inference_state.cognitive_state.event_count[0]), 10
+        )
+
     def test_cognitive_session_state_roundtrip_resumes_with_gqa_and_anw(self):
         torch.manual_seed(802)
         model = HybridSuperBrain10M(self._cognitive_config()).eval()
