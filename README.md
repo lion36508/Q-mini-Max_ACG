@@ -144,6 +144,11 @@ The intent is to preserve useful biological ideas—recurrent processing, distri
 
 - [PLCA research specification](docs/PLCA_RESEARCH_SPEC.md): proposes a shared trajectory objective and provides an isolated mathematical reference for event gating, delta fast memory, damped latent dynamics and counterfactual branch weighting. PLCA remains a hypothesis and test program; the reference is not integrated into EVO-Core 50M and makes no consciousness or energy-saving claim.
 
+## PLCA-Omega NumPy-only reference
+
+An isolated [PLCA-Omega NumPy prototype](prototypes/plca_omega_numpy/README.md) now tests seven bounded, biology-inspired control ideas: neuromodulator scalars, verified reflex caching, fail-closed evidence gating, actor-conditioned state, explicit sleep/pruning, curiosity requests and a small two-phase Equilibrium Propagation oracle. It is a vector sandbox, not a trained language model or part of EVO-Core 50M. See the [engineering contract and acceptance gates](docs/PLCA_OMEGA_NUMPY_SPEC.md). Its unit suite does not prove energy savings, hallucination elimination, human-like cognition or consciousness.
+
+
 
 ## Hybrid Super-Brain 10M engineering prototype
 
