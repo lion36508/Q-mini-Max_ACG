@@ -55,6 +55,7 @@ class HybridConfig:
     cognitive_fast_rank: int = 4
     cognitive_branches: int = 4
     cognitive_loss_weight: float = 0.05
+    cognitive_social_loss_weight: float = 0.05
 
     def validate(self) -> None:
         if self.vocab_size <= 8 or self.d_model <= 0 or self.n_layers <= 0 or self.ffn_dim <= 0:
@@ -96,6 +97,8 @@ class HybridConfig:
             raise ValueError("cognitive_branches must be in [2, 4]")
         if not math.isfinite(self.cognitive_loss_weight) or self.cognitive_loss_weight < 0:
             raise ValueError("cognitive_loss_weight must be finite and non-negative")
+        if not math.isfinite(self.cognitive_social_loss_weight) or self.cognitive_social_loss_weight < 0:
+            raise ValueError("cognitive_social_loss_weight must be finite and non-negative")
 
 
 def five_symbol_ste(weight: Tensor, eps: float = 1e-8) -> Tensor:
@@ -527,6 +530,7 @@ class HybridInferenceState:
                 "enable_cognitive_stack", "cognitive_max_events",
                 "cognitive_max_actors", "cognitive_fast_rank",
                 "cognitive_branches", "cognitive_loss_weight",
+                "cognitive_social_loss_weight",
             ):
                 legacy_config.pop(key, None)
             legacy_payload = json.dumps(
@@ -605,6 +609,7 @@ class HybridOutput:
     cognitive_state: Optional[CognitiveSessionState] = None
     cognitive_diagnostics: Optional[CognitiveDiagnostics] = None
     cognitive_loss: Optional[Tensor] = None
+    social_prediction_loss: Optional[Tensor] = None
     inference_state: Optional[HybridInferenceState] = None
 
 
@@ -761,6 +766,7 @@ class HybridSuperBrain10M(nn.Module):
         next_cognitive_state = None
         cognitive_diagnostics = None
         cognitive_loss = None
+        social_prediction_loss = None
         if self.cognitive is not None:
             cognitive_config = self.cognitive.config
             if cognitive_state is None:
@@ -784,7 +790,14 @@ class HybridSuperBrain10M(nn.Module):
                 valid_next_token_mask=valid_cognitive_targets,
                 reasoning_ticks=reasoning_steps,
             )
-            cognitive_loss = cognitive_diagnostics.counterfactual_loss
+            social_prediction_loss = cognitive_diagnostics.social_prediction_loss
+            loss_terms = []
+            if cognitive_diagnostics.counterfactual_loss is not None:
+                loss_terms.append(cognitive_diagnostics.counterfactual_loss)
+            if social_prediction_loss is not None:
+                loss_terms.append(c.cognitive_social_loss_weight * social_prediction_loss)
+            if loss_terms:
+                cognitive_loss = sum(loss_terms[1:], loss_terms[0])
         elif any(value is not None for value in (
             cognitive_state, coherence_conflict, social_observations,
             social_actor_mask, predicted_outcome, observed_outcome,
@@ -886,5 +899,6 @@ class HybridSuperBrain10M(nn.Module):
             cognitive_state=next_cognitive_state,
             cognitive_diagnostics=cognitive_diagnostics,
             cognitive_loss=cognitive_loss,
+            social_prediction_loss=social_prediction_loss,
             inference_state=next_inference_state,
         )
