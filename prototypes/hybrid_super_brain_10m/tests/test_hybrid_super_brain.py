@@ -202,6 +202,29 @@ class TestHybridSuperBrain(unittest.TestCase):
         self.assertTrue(torch.isfinite(out.confidence_loss))
         self.assertTrue(torch.isfinite(out.loss))
 
+    def test_prediction_residual_loss_ignores_padded_target_positions(self):
+        model = HybridSuperBrain10M(self._integrated_config())
+        ids = torch.randint(0, model.config.vocab_size, (2, 8))
+        labels = ids.clone()
+        labels[:, 3:] = -100
+        out = model(ids, labels=labels, reasoning_steps=2)
+        self.assertEqual(tuple(out.prediction_residuals.shape), (2, 8))
+        valid_mask = labels[:, 1:] != -100
+        expected = (
+            out.prediction_residuals[:, :-1] * valid_mask.to(out.prediction_residuals.dtype)
+        ).sum() / valid_mask.sum()
+        self.assertTrue(torch.allclose(out.prediction_loss, expected))
+        # Only target positions 0 and 1 are valid; every later residual must
+        # be excluded from the auxiliary objective.
+        self.assertTrue(torch.equal(valid_mask[:, 2:], torch.zeros_like(valid_mask[:, 2:])))
+
+    def test_all_ignored_language_targets_fail_closed(self):
+        model = HybridSuperBrain10M(self._integrated_config())
+        ids = torch.randint(0, model.config.vocab_size, (1, 6))
+        labels = torch.full_like(ids, -100)
+        with self.assertRaisesRegex(ValueError, "at least one non-ignored next-token target"):
+            model(ids, labels=labels)
+
     def test_integrated_anw_respects_latent_tick_budget(self):
         model = HybridSuperBrain10M(self._integrated_config())
         ids = torch.randint(0, model.config.vocab_size, (1, 5))
@@ -251,7 +274,8 @@ class TestHybridSuperBrain(unittest.TestCase):
         out = model(ids, episodic_index=bank)
         self.assertEqual(len(out.retrieved_records), 3)
         self.assertIsNone(out.loss)
-        self.assertTrue(torch.isfinite(out.prediction_loss))
+        self.assertIsNone(out.prediction_loss)
+        self.assertTrue(torch.isfinite(out.prediction_residuals).all())
         self.assertEqual(
             out.retrieved_records[0][0][0][0].payload,
             "Exact remembered source.",
