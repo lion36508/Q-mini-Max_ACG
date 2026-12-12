@@ -322,8 +322,8 @@ class StatefulBatcher:
         generator_state = state.get("generator_state")
         if not isinstance(order, Tensor) or order.dtype != torch.int64:
             raise ValueError("batcher permutation is invalid")
-        if order.shape != (len(self.dataset),):
-            raise ValueError("batcher permutation length mismatch")
+        if order.shape != (len(self.dataset),) or order.device.type != "cpu":
+            raise ValueError("batcher permutation length/device mismatch")
         if not torch.equal(torch.sort(order).values, torch.arange(len(self.dataset))):
             raise ValueError("batcher order is not a valid permutation")
         epoch, cursor = state.get("epoch"), state.get("cursor")
@@ -331,8 +331,13 @@ class StatefulBatcher:
             raise ValueError("batcher epoch is invalid")
         if not isinstance(cursor, int) or not 0 <= cursor <= len(self.dataset):
             raise ValueError("batcher cursor is invalid")
-        if not isinstance(generator_state, Tensor):
-            raise ValueError("batcher generator state is missing")
+        if not isinstance(generator_state, Tensor) or generator_state.dtype != torch.uint8:
+            raise ValueError("batcher generator state is missing or malformed")
+        probe = torch.Generator(device="cpu")
+        try:
+            probe.set_state(generator_state.cpu())
+        except RuntimeError as exc:
+            raise ValueError("batcher generator state is invalid") from exc
 
     def load_state_dict(self, state: dict[str, Any]) -> None:
         self.validate_state_dict(state)
@@ -653,8 +658,16 @@ class PrototypeTrainer:
             batcher.validate_state_dict(batcher_state)
         python_rng_state = payload.get("python_rng_state")
         torch_rng_state = payload.get("torch_rng_state")
+        for key in ("model_state", "optimizer_state", "scheduler_state", "scaler_state"):
+            if not isinstance(payload.get(key), dict):
+                raise ValueError(f"checkpoint {key} is missing or malformed")
         if not isinstance(torch_rng_state, Tensor) or torch_rng_state.dtype != torch.uint8:
             raise ValueError("checkpoint CPU RNG state is invalid")
+        try:
+            torch.Generator(device="cpu").set_state(torch_rng_state.cpu())
+            random.Random().setstate(python_rng_state)
+        except (RuntimeError, TypeError, ValueError) as exc:
+            raise ValueError("checkpoint random-number-generator state is invalid") from exc
         if self.device.type == "cuda" and payload.get("cuda_rng_state") is None:
             raise ValueError("checkpoint has no CUDA RNG state")
         # All provenance/cursor/RNG preconditions are checked before mutating
