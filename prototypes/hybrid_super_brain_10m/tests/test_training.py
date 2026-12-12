@@ -24,6 +24,7 @@ class TestReproducibleTraining(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.train_path = self.root / "train.jsonl"
         self.validation_path = self.root / "validation.jsonl"
+        self.test_path = self.root / "test.jsonl"
         self.train_path.write_text(
             "\n".join(json.dumps({"document_id": f"train-{i}", "token_ids": row}) for i, row in enumerate((
                 [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
@@ -36,12 +37,16 @@ class TestReproducibleTraining(unittest.TestCase):
             json.dumps({"document_id": "validation-1", "token_ids": [1, 3, 5, 7, 9, 11, 13, 15]}) + "\n",
             encoding="utf-8",
         )
+        self.test_path.write_text(
+            json.dumps({"document_id": "test-1", "token_ids": [2, 4, 6, 8, 10, 12, 14, 16]}) + "\n",
+            encoding="utf-8",
+        )
         self.tokenizer_path = self.root / "tokenizer.json"
         self.tokenizer_path.write_text('{"type":"test-tokenizer"}', encoding="utf-8")
         self.tokenizer_hash = sha256_file(self.tokenizer_path)
         self.manifest_path = self.root / "manifest.json"
         self.manifest_path.write_text(json.dumps({
-            "schema_version": 1,
+            "schema_version": 2,
             "vocab_size": 32,
             "pad_token_id": 0,
             "dataset": {
@@ -57,10 +62,11 @@ class TestReproducibleTraining(unittest.TestCase):
             "files": {
                 "train": {"path": "train.jsonl", "sha256": sha256_file(self.train_path)},
                 "validation": {"path": "validation.jsonl", "sha256": sha256_file(self.validation_path)},
+                "test": {"path": "test.jsonl", "sha256": sha256_file(self.test_path)},
             },
         }), encoding="utf-8")
         self.manifest = DataManifest.load(self.manifest_path)
-        self.train, self.validation = build_datasets(self.manifest, block_size=8)
+        self.train, self.validation, self.test = build_datasets(self.manifest, block_size=8)
 
     def tearDown(self):
         self.temp.cleanup()
@@ -84,10 +90,14 @@ class TestReproducibleTraining(unittest.TestCase):
         self.assertEqual(self.manifest.vocab_size, 32)
         self.assertEqual(self.manifest.dataset_license, "CC0-1.0")
         self.assertEqual(self.manifest.tokenizer_path, self.tokenizer_path)
-        self.assertNotEqual(self.manifest.train_path, self.manifest.validation_path)
+        self.assertEqual(len({
+            self.manifest.train_path, self.manifest.validation_path,
+            self.manifest.test_path,
+        }), 3)
         self.assertEqual(len(self.manifest.manifest_sha256), 64)
         self.assertGreater(len(self.train), 1)
         self.assertGreater(len(self.validation), 0)
+        self.assertGreater(len(self.test), 0)
 
         self.train_path.write_text(
             self.train_path.read_text(encoding="utf-8") + "\n",
@@ -154,6 +164,18 @@ class TestReproducibleTraining(unittest.TestCase):
         self.manifest_path.write_text(json.dumps(raw), encoding="utf-8")
         manifest = DataManifest.load(self.manifest_path)
         with self.assertRaisesRegex(ValueError, "document leakage"):
+            build_datasets(manifest, block_size=8)
+
+    def test_validation_test_document_id_overlap_is_rejected(self):
+        self.test_path.write_text(
+            json.dumps({"document_id": "validation-1", "token_ids": [3, 5, 7, 9, 11]}) + "\n",
+            encoding="utf-8",
+        )
+        raw = json.loads(self.manifest_path.read_text(encoding="utf-8"))
+        raw["files"]["test"]["sha256"] = sha256_file(self.test_path)
+        self.manifest_path.write_text(json.dumps(raw), encoding="utf-8")
+        manifest = DataManifest.load(self.manifest_path)
+        with self.assertRaisesRegex(ValueError, "validation/test document leakage"):
             build_datasets(manifest, block_size=8)
 
     def test_batcher_state_restores_exact_next_batch(self):
