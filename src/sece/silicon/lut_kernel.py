@@ -38,5 +38,5 @@ def lut_linear(x_int:Tensor,weight_codes:Tensor,weight_scales:Tensor,x_scale:Ten
     idx=encoded[None,...,None].expand(batch,out_features,groups,group_size//2,1)
     accum=lut.gather(-1,idx).squeeze(-1).sum(-1).to(torch.float32)
     scales=weight_scales.to(torch.float32).reshape(out_features,groups)
-    out=(accum*(scales[:,None,:]*0.5)).sum(-1)*x_scale.to(device=device,dtype=torch.float32)[:,None]
+    out=(accum*(scales[None,:,:]*0.5)).sum(-1)*x_scale.to(device=device,dtype=torch.float32)[:,None]
     return out+bias.to(device=device,dtype=out.dtype) if bias is not None else out
