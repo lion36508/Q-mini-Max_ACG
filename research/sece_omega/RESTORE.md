@@ -1,21 +1,22 @@
 # Restoring the SECE-Ω historical source archive
 
-The complete historical package is stored as a single compressed tar archive in this directory.
+The complete historical ZIP will be stored at:
+`research/sece_omega/SECE-OMEGA-COMPLETE-HISTORY.zip`
 
 After downloading it from GitHub, run:
 
 ```bash
-mkdir -p sece_omega_history
-tar -xzf SECE-OMEGA-COMPLETE-HISTORY.tar.gz -C sece_omega_history
+unzip SECE-OMEGA-COMPLETE-HISTORY.zip -d sece_omega_history
 ```
 
-The archive contains the working source snapshots and artifacts known in the current engineering workspace:
-- `sece_work/` — first core source snapshot, test suite and docs;
-- `sece_verify_extract/` — extracted v0.1/v0.2 verification source and reports;
-- `sece_omega_v03/` — unified v0.3 package;
-- `sece_omega_apex/` — Apex package including functional-affect and causal-intervention wiring;
-- Colab notebooks and historical math/CPU reports.
+The archive preserves separate source snapshots and artifacts for:
+- the initial SECE-Ω core research and v0.1;
+- post-probabilistic v0.2 (Algorithmic Law, Clifford, Sheaf, Hyperbolic and AST);
+- unified v0.3 package, tests, gate reports and Colab notebook;
+- SECE-Ω Apex 24-layer package, hardware/math upgrades and CPU tests;
+- Functional Affect, Interoception, Neuromodulatory Somatic Loop, Active Causal Intervention, Recursive Self-Model and Coupled Social Valence;
+- math audits, architecture blueprints, historical CPU reports and verification notebooks.
 
-Python cache directories and pytest caches are intentionally excluded. No trained checkpoints or private credentials are included.
+Python/pytest caches are excluded. Multiple versions are kept separately rather than flattening files with colliding names. No trained checkpoint or private credentials are included.
 
-This archive intentionally preserves multiple development snapshots rather than flattening files with colliding names into one directory. Treat each version folder as a historical snapshot and compare before selecting a production implementation.
+**Validation status:** archive upload is pending until the transfer notebook is run. This is a source/history import, not evidence of T4/TPU training or model superiority.
