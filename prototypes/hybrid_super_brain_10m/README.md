@@ -28,7 +28,7 @@ Default language-model configuration: **10,144,645 trainable parameters** (gener
 
 ## Reproducible training and recovery
 
-The prototype now includes a small training engine in training.py and a CLI in train.py. It accepts pre-tokenized JSONL only; it does not download data, train a tokenizer or bundle a dataset. Before training, build a provenance manifest as specified in DATA_FORMAT.md. The loader verifies SHA-256 hashes for the tokenizer and data files, checks token ranges, requires unique document IDs and rejects train/validation document overlap.
+The prototype now includes a small training engine in training.py and a CLI in train.py. It accepts pre-tokenized JSONL only; it does not download data, train a tokenizer or bundle a dataset. Before training, build a provenance manifest as specified in DATA_FORMAT.md. The loader verifies SHA-256 hashes for the tokenizer and data files, checks token ranges, requires unique document IDs and rejects train/validation document overlap. It builds a compact byte-offset index for JSONL documents and reads token blocks lazily, rather than retaining the full corpus as Python tensors in RAM. The index stores hashed document IDs for train/validation leakage checks and fails if the source file changes during or after indexing.
 
 Example from this directory:
 

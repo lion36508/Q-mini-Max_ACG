@@ -120,6 +120,29 @@ class TestReproducibleTraining(unittest.TestCase):
         ]
         self.assertTrue(matching)
 
+    def test_jsonl_dataset_uses_compact_lazy_index_without_storing_token_tensors(self):
+        self.assertFalse(hasattr(self.train, "examples"))
+        self.assertEqual(len(self.train._blocks), 3 * len(self.train))
+        item_a = self.train[0]
+        original = item_a["input_ids"].clone()
+        item_a["input_ids"].zero_()
+        item_b = self.train[0]
+        self.assertTrue(torch.equal(item_b["input_ids"], original))
+        self.assertEqual(item_b["input_ids"].dtype, torch.long)
+        self.assertEqual(tuple(item_b["input_ids"].shape), (8,))
+
+    def test_lazy_jsonl_dataset_rejects_file_mutation_after_indexing(self):
+        dataset = TokenizedJsonlDataset(
+            self.train_path, block_size=8, vocab_size=32, pad_token_id=0
+        )
+        self.train_path.write_text(
+            self.train_path.read_text(encoding="utf-8")
+            + json.dumps({"document_id": "extra", "token_ids": [1, 2, 3]}) + "\\n",
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(RuntimeError, "changed after lazy index"):
+            dataset[0]
+
     def test_train_validation_document_id_overlap_is_rejected(self):
         self.validation_path.write_text(
             json.dumps({"document_id": "train-0", "token_ids": [2, 4, 6, 8, 10]}) + "\n",

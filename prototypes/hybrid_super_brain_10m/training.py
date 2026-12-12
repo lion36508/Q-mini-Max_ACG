@@ -6,6 +6,7 @@ Only load checkpoint files from trusted sources: PyTorch checkpoints use pickle.
 """
 from __future__ import annotations
 
+from array import array
 from contextlib import nullcontext
 from dataclasses import asdict, dataclass
 import hashlib
@@ -173,11 +174,11 @@ class DataManifest:
 
 
 class TokenizedJsonlDataset(Dataset[dict[str, Tensor]]):
-    """Strict pre-tokenized JSONL dataset; never crosses document boundaries.
+    """Strict lazy JSONL dataset; indexes document chunks without retaining token tensors.
 
-    Each non-empty line must contain a unique document_id and token_ids list. Blocks overlap by
-    one token so the next block continues next-token supervision correctly.
-    Short final blocks are padded in inputs and masked with label -100.
+    The in-memory index stores only a byte offset and two small integers per
+    block. Token IDs are decoded on demand, so RAM use does not scale with the
+    total number of tokens in the corpus. Documents never share a training block.
     """
 
     def __init__(
@@ -199,16 +200,30 @@ class TokenizedJsonlDataset(Dataset[dict[str, Tensor]]):
         self.vocab_size = vocab_size
         self.pad_token_id = pad_token_id
         self.file_sha256 = sha256_file(self.path)
-        self.examples: list[tuple[Tensor, Tensor]] = []
+        # Flat unsigned-64 array: [byte_offset, token_start, token_count, ...].
+        # This is substantially smaller than a Python list of Tensor pairs.
+        self._blocks = array("Q")
         self.document_count = 0
-        self.document_ids: set[str] = set()
+        # Hash IDs in memory to reduce RAM and avoid retaining potentially
+        # identifying document labels; cross-split equality remains checkable.
+        self.document_ids: set[bytes] = set()
 
-        with self.path.open("r", encoding="utf-8") as handle:
-            for line_number, line in enumerate(handle, start=1):
-                if not line.strip():
+        with self.path.open("rb") as handle:
+            line_number = 0
+            while True:
+                offset = handle.tell()
+                raw_line = handle.readline()
+                if not raw_line:
+                    break
+                line_number += 1
+                if not raw_line.strip():
                     continue
                 try:
-                    record = json.loads(line)
+                    decoded_line = raw_line.decode("utf-8")
+                except UnicodeDecodeError as exc:
+                    raise ValueError(f"invalid UTF-8 on line {line_number}") from exc
+                try:
+                    record = json.loads(decoded_line)
                 except json.JSONDecodeError as exc:
                     raise ValueError(f"invalid JSON on line {line_number}") from exc
                 if not isinstance(record, dict):
@@ -216,9 +231,10 @@ class TokenizedJsonlDataset(Dataset[dict[str, Tensor]]):
                 document_id = record.get("document_id")
                 if not isinstance(document_id, str) or not document_id.strip():
                     raise ValueError(f"line {line_number} requires a non-empty document_id")
-                if document_id in self.document_ids:
+                document_digest = hashlib.sha256(document_id.encode("utf-8")).digest()
+                if document_digest in self.document_ids:
                     raise ValueError(f"duplicate document_id on line {line_number}")
-                self.document_ids.add(document_id)
+                self.document_ids.add(document_digest)
                 token_ids = record.get("token_ids")
                 if not isinstance(token_ids, list):
                     raise ValueError(f"line {line_number} is missing token_ids list")
@@ -231,39 +247,72 @@ class TokenizedJsonlDataset(Dataset[dict[str, Tensor]]):
                 if len(token_ids) < 2:
                     continue
                 self.document_count += 1
-                start = 0
-                while start < len(token_ids) - 1:
-                    chunk = token_ids[start:start + block_size]
-                    if len(chunk) < 2:
+                token_start = 0
+                while token_start < len(token_ids) - 1:
+                    count = min(block_size, len(token_ids) - token_start)
+                    if count < 2:
                         break
-                    ids = torch.full(
-                        (block_size,), pad_token_id, dtype=torch.long
-                    )
-                    labels = torch.full(
-                        (block_size,), IGNORE_INDEX, dtype=torch.long
-                    )
-                    ids[:len(chunk)] = torch.tensor(chunk, dtype=torch.long)
-                    labels[:len(chunk)] = torch.tensor(chunk, dtype=torch.long)
-                    self.examples.append((ids, labels))
-                    if start + block_size >= len(token_ids):
+                    self._blocks.extend((offset, token_start, count))
+                    if token_start + block_size >= len(token_ids):
                         break
-                    start += block_size - 1
-        if not self.examples:
+                    token_start += block_size - 1
+
+        if len(self._blocks) == 0:
             raise ValueError("dataset contains no document with at least two valid tokens")
+        after = self.path.stat()
+        self._indexed_size = after.st_size
+        self._indexed_mtime_ns = after.st_mtime_ns
+        if sha256_file(self.path) != self.file_sha256:
+            raise RuntimeError("dataset file changed while its lazy index was being built")
         self.fingerprint = _canonical_hash({
             "file_sha256": self.file_sha256,
             "block_size": block_size,
             "vocab_size": vocab_size,
             "pad_token_id": pad_token_id,
             "ignore_index": IGNORE_INDEX,
+            "index_schema": "lazy-jsonl-byte-offset-v1",
         })
 
     def __len__(self) -> int:
-        return len(self.examples)
+        return len(self._blocks) // 3
 
     def __getitem__(self, index: int) -> dict[str, Tensor]:
-        input_ids, labels = self.examples[index]
-        return {"input_ids": input_ids.clone(), "labels": labels.clone()}
+        if not isinstance(index, int) or isinstance(index, bool):
+            raise TypeError("dataset index must be an integer")
+        if index < 0:
+            index += len(self)
+        if not 0 <= index < len(self):
+            raise IndexError("dataset index out of range")
+        stat = self.path.stat()
+        if stat.st_size != self._indexed_size or stat.st_mtime_ns != self._indexed_mtime_ns:
+            raise RuntimeError("dataset file changed after lazy index creation")
+        offset, token_start, token_count = self._blocks[index * 3:index * 3 + 3]
+        with self.path.open("rb") as handle:
+            handle.seek(offset)
+            raw_line = handle.readline()
+        try:
+            record = json.loads(raw_line.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise RuntimeError("indexed dataset record became invalid") from exc
+        token_ids = record.get("token_ids") if isinstance(record, dict) else None
+        if not isinstance(token_ids, list):
+            raise RuntimeError("indexed dataset record no longer contains token_ids")
+        chunk = token_ids[token_start:token_start + token_count]
+        if len(chunk) != token_count or any(
+            not isinstance(token, int) or isinstance(token, bool)
+            or token < 0 or token >= self.vocab_size
+            for token in chunk
+        ):
+            raise RuntimeError("indexed dataset tokens changed after index creation")
+        input_ids = torch.full(
+            (self.block_size,), self.pad_token_id, dtype=torch.long
+        )
+        labels = torch.full(
+            (self.block_size,), IGNORE_INDEX, dtype=torch.long
+        )
+        input_ids[:token_count] = torch.tensor(chunk, dtype=torch.long)
+        labels[:token_count] = torch.tensor(chunk, dtype=torch.long)
+        return {"input_ids": input_ids, "labels": labels}
 
 
 class StatefulBatcher:
