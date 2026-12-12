@@ -316,8 +316,9 @@ class HybridInferenceState:
     anw_state: Optional[ANWSessionState]
     consumed_tokens: int
     config_sha256: str
+    checkpoint_sha256: Optional[str] = None
 
-    SCHEMA_VERSION = 1
+    SCHEMA_VERSION = 2
 
     def clone(self) -> "HybridInferenceState":
         return HybridInferenceState(
@@ -328,12 +329,27 @@ class HybridInferenceState:
             None if self.anw_state is None else self.anw_state.clone(),
             int(self.consumed_tokens),
             self.config_sha256,
+            self.checkpoint_sha256,
         )
 
-    def validate(self, config: HybridConfig) -> None:
+    def validate(
+        self,
+        config: HybridConfig,
+        *,
+        checkpoint_sha256: Optional[str] = None,
+    ) -> None:
         config.validate()
         if self.config_sha256 != _hybrid_config_fingerprint(config):
             raise ValueError("inference state model configuration fingerprint mismatch")
+        if self.checkpoint_sha256 is not None:
+            if not _SHA256_RE.fullmatch(self.checkpoint_sha256):
+                raise ValueError("inference-state checkpoint SHA-256 is malformed")
+            if checkpoint_sha256 is None:
+                raise ValueError("inference state requires the matching checkpoint SHA-256")
+            if checkpoint_sha256 != self.checkpoint_sha256:
+                raise ValueError("inference state checkpoint fingerprint mismatch")
+        elif checkpoint_sha256 is not None:
+            raise ValueError("inference state has no checkpoint fingerprint; use a matching saved bundle")
         if (
             not isinstance(self.consumed_tokens, int)
             or isinstance(self.consumed_tokens, bool)
@@ -411,7 +427,7 @@ class HybridInferenceState:
                 raise ValueError("ANW rolling attention cache is incompatible or non-finite")
 
     def save(self, path: str | Path, *, config: HybridConfig) -> None:
-        self.validate(config)
+        self.validate(config, checkpoint_sha256=self.checkpoint_sha256)
         destination = Path(path).expanduser()
         destination.parent.mkdir(parents=True, exist_ok=True)
         temporary = destination.with_name(destination.name + ".tmp")
@@ -433,6 +449,7 @@ class HybridInferenceState:
         payload = {
             "schema_version": self.SCHEMA_VERSION,
             "config_sha256": self.config_sha256,
+            "checkpoint_sha256": self.checkpoint_sha256,
             "consumed_tokens": self.consumed_tokens,
             "past_key_values": None if self.past_key_values is None else [
                 (key.detach().cpu(), value.detach().cpu())
@@ -464,10 +481,11 @@ class HybridInferenceState:
         *,
         config: HybridConfig,
         map_location: str | torch.device = "cpu",
+        checkpoint_sha256: Optional[str] = None,
     ) -> "HybridInferenceState":
         config.validate()
         payload = torch.load(path, map_location=map_location, weights_only=True)
-        if not isinstance(payload, dict) or payload.get("schema_version") != cls.SCHEMA_VERSION:
+        if not isinstance(payload, dict) or payload.get("schema_version") not in (1, cls.SCHEMA_VERSION):
             raise ValueError("unsupported or malformed hybrid inference-state bundle")
         if payload.get("config_sha256") != _hybrid_config_fingerprint(config):
             raise ValueError("inference state model configuration fingerprint mismatch")
@@ -507,8 +525,9 @@ class HybridInferenceState:
             anw_state=anw_state,
             consumed_tokens=consumed,
             config_sha256=payload["config_sha256"],
+            checkpoint_sha256=payload.get("checkpoint_sha256"),
         )
-        state.validate(config)
+        state.validate(config, checkpoint_sha256=checkpoint_sha256)
         return state
 
 
