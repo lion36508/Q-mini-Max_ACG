@@ -6,8 +6,8 @@ from torch import Tensor
 
 def ou_time_jump(state: Tensor, dt: float, *, mean: float = 0.0, theta: float = 0.5,
                  sigma: float = 0.0, noise: Tensor | None = None) -> Tensor:
-    if dt < 0 or theta < 0 or sigma < 0:
-        raise ValueError("dt, theta and sigma must be non-negative")
+    if not all(math.isfinite(v) for v in (dt,mean,theta,sigma)) or dt<0 or theta<0 or sigma<0:
+        raise ValueError("dt, mean, theta and sigma must be finite; dt, theta and sigma non-negative")
     decay=math.exp(-theta*dt)
     result=mean+(state-mean)*decay
     if sigma:
