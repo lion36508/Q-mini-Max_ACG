@@ -118,6 +118,25 @@ class TestFunctionalCognition(unittest.TestCase):
             diagnostics.actor_beliefs, next_state.actor_beliefs
         ))
 
+    def test_social_observation_only_changes_final_causal_position(self):
+        torch.manual_seed(703)
+        stack = FunctionalCognition(self.config()).eval()
+        state = stack.initial_state(1, device=torch.device("cpu"), dtype=torch.float32)
+        hidden = torch.randn(1, 8, 16)
+        social_a = torch.randn(1, 2, 16)
+        social_b = social_a.clone()
+        social_b[:, :, :] += 5.0
+        with torch.inference_mode():
+            out_a, _, diag_a = stack(hidden, state, social_observations=social_a)
+            out_b, _, diag_b = stack(hidden, state, social_observations=social_b)
+        self.assertTrue(torch.allclose(
+            out_a[:, :-1], out_b[:, :-1], atol=1e-6, rtol=1e-6
+        ))
+        self.assertTrue(torch.allclose(
+            diag_a.branch_scores[:, :-1], diag_b.branch_scores[:, :-1],
+            atol=1e-6, rtol=1e-6,
+        ))
+
     def test_social_belief_prediction_has_a_direct_supervised_signal(self):
         stack = FunctionalCognition(self.config()).train()
         state = stack.initial_state(2, device=torch.device("cpu"), dtype=torch.float32)
