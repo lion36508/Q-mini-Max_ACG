@@ -133,14 +133,23 @@ The full-model target is now **approximately 2 billion parameters**. The 50M mil
 
 ## Stage 10 — Autonomous Neural Workspace (ANW)
 
-- [ ] Implement explicit per-session state, reset/save/load and isolation.
-- [ ] Replace dense masked local attention with a verified block-sparse kernel; retain dense reference.
-- [ ] Add indexed episodic retrieval with exact payload resolution, provenance and persistent counts.
-- [ ] Implement exact top-k specialist selection and workspace broadcast tests.
-- [ ] Train predictive residual and metacognitive stop/abstain heads with calibration.
-- [ ] Add bounded prompt-free latent refinement and maximum-depth abstention.
-- [ ] Add scheduled one-tick idle heartbeat with user-controlled budget and no external actions.
-- [ ] Test memory immutability, versioned derived summaries and checkpoint recovery.
-- [ ] Integrate validated ANW at 50M, profile at 500M and scale to 2B only after ablations.
+**Prototype status (CPU CI-tested; untrained):**
 
-Full contract: docs/AUTONOMOUS_NEURAL_WORKSPACE.md.
+- [x] Caller-owned per-session workspace/self-state, session isolation, clone/save/load, and rolling local-attention KV cache across resumed chunks.
+- [x] Local causal attention reference avoids materializing a dense T×T score matrix; one-shot/chunked equivalence tests pass.
+- [x] Hard-capped episodic exact-payload store with SHA-256, provenance, confidence, UTC timestamp, metadata, derived-summary separation, retrieval and explicit deletion.
+- [x] Exact index-based Top-K specialist routing and per-token workspace/self-state traces.
+- [x] Optional single-model ANW fusion in HybridSuperBrain10M with shared token embedding/output head, causal fusion tests and cache-resume equivalence.
+- [x] Bounded 1–4 latent workspace updates and an auxiliary next-workspace prediction-residual loss term.
+- [x] Explicit one-tick heartbeat permit with a hard work budget; it does not create a background loop or execute external actions.
+
+**Still open before any scale claim:**
+
+- [ ] Replace the unfused sliding-window reference with a profiled production block-sparse/fused kernel; benchmark against SDPA/FlexAttention at matched quality.
+- [ ] Replace synchronous O(M·d) exact scan with an indexed/accelerator retrieval backend; add persistent index management and recovery.
+- [ ] Train the predictive world model and confidence/stop heads on reviewed temporal/task data; calibrate on held-out correctness labels and validate abstention.
+- [ ] Add a real external scheduler for bounded replay, with explicit user controls, energy/compute budgets and auditable logs.
+- [ ] Add atomic full-model/optimizer/RNG checkpointing and interrupted-vs-uninterrupted training equivalence.
+- [ ] Integrate the validated module into the 50M model; profile at 500M and scale to 2B only after matched-baseline ablations.
+
+The prototype checkboxes above mean implementation and automated tests exist; they do **not** mean the model has been trained or benchmark-validated. Full contract: docs/AUTONOMOUS_NEURAL_WORKSPACE.md.
