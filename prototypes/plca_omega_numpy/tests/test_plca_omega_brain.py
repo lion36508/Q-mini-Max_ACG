@@ -85,6 +85,13 @@ class MemoryAndReflexTests(unittest.TestCase):
         np.testing.assert_array_equal(cache.lookup(x), y)
         self.assertIsNone(cache.lookup(np.array([1.0, 2.0001], dtype=np.float32)))
 
+    def test_reflex_rejects_truthy_non_boolean_feedback_flag(self):
+        cache = CerebellumReflexCache()
+        self.assertFalse(cache.record_feedback(
+            np.array([1.0]), np.array([2.0]),
+            prediction_error=0.0, feedback_verified="false",
+        ))
+
 
 class SafetyAndOtherMindTests(unittest.TestCase):
     def test_brake_fails_closed_when_evidence_is_missing_or_unverified(self):
@@ -100,6 +107,14 @@ class SafetyAndOtherMindTests(unittest.TestCase):
         result = GoNoGoBrake().evaluate(confidence=0.9, evidence_coverage=0.9, uncertainty=0.1,
                                         risk=0.1, contradiction=0.1, evidence_verified=True)
         self.assertTrue(result["approved"])
+
+    def test_brake_rejects_truthy_string_as_verified_evidence(self):
+        result = GoNoGoBrake().evaluate(
+            confidence=0.9, evidence_coverage=0.9, uncertainty=0.1,
+            risk=0.1, contradiction=0.1, evidence_verified="false",
+        )
+        self.assertFalse(result["approved"])
+        self.assertIn("evidence_not_verified", result["reasons"])
 
     def test_other_mind_states_are_actor_isolated(self):
         model = OtherMindState(max_actors=4, width=3)
@@ -238,6 +253,73 @@ class IntegratedBrainTests(unittest.TestCase):
         result = brain.scheduler_tick(scheduler_granted=True, rest_credit=0.0)
         self.assertTrue(result["sleep_executed"])
         self.assertEqual(result["energy"], 0.1)
+
+    def test_reflex_hit_charges_measured_cost_even_when_brake_approves(self):
+        brain = PLCAOmegaBrain(d_in=4, d_model=8, n_heads=2, d_out=3, seed=19)
+        x = np.array([1.0, 2.0, -1.0, 0.5], dtype=np.float32)
+        latent = np.arange(8, dtype=np.float32)
+        for err in (0.01, 0.02):
+            self.assertTrue(brain.record_verified_feedback(
+                x, latent, prediction_error=err, feedback_verified=True,
+            ))
+        result = brain.perceive_and_think(
+            x, confidence=0.9, evidence_coverage=0.9, uncertainty=0.1,
+            risk=0.1, contradiction=0.1, evidence_verified=True,
+            measured_compute_cost=0.2,
+        )
+        self.assertEqual(result["mode"], "SYSTEM_0_VERIFIED_REFLEX")
+        self.assertAlmostEqual(brain.homeostasis.energy, 0.8)
+
+    def test_reflex_feedback_requires_expected_latent_width(self):
+        brain = PLCAOmegaBrain(d_in=4, d_model=8, n_heads=2, d_out=3)
+        with self.assertRaises(ValueError):
+            brain.record_verified_feedback(
+                np.ones(4), np.ones(3), prediction_error=0.0, feedback_verified=True,
+            )
+
+    def test_reset_session_clears_user_state_but_preserves_learned_parameters(self):
+        brain = PLCAOmegaBrain(d_in=4, d_model=8, n_heads=2, d_out=3, seed=21)
+        x = np.array([1.0, -1.0, 0.5, 2.0], dtype=np.float32)
+        latent = np.arange(8, dtype=np.float32)
+        brain.z[:] = 1.0
+        brain.p[:] = 0.5
+        brain.self_model[:] = 0.3
+        brain.last_proposal[:] = 0.2
+        brain.fast_memory.matrix[:] = 0.5
+        brain.episodic.write(latent, latent, salience=1.0)
+        brain.other_minds.observe("actor-a", latent)
+        for err in (0.01, 0.02):
+            brain.record_verified_feedback(x, latent, prediction_error=err, feedback_verified=True)
+        encoder_before = brain.encoder.copy()
+        ep_before = brain.ep.weights.copy()
+        brain.reset_session()
+        np.testing.assert_array_equal(brain.z, 0.0)
+        np.testing.assert_array_equal(brain.p, 0.0)
+        np.testing.assert_array_equal(brain.self_model, 0.0)
+        np.testing.assert_array_equal(brain.fast_memory.matrix, 0.0)
+        self.assertEqual(brain.episodic.count, 0)
+        self.assertIsNone(brain.reflex.lookup(x))
+        self.assertEqual(brain.other_minds.snapshot("actor-a")["observations"], 0)
+        self.assertEqual(brain.homeostasis.energy, 1.0)
+        np.testing.assert_array_equal(brain.encoder, encoder_before)
+        np.testing.assert_array_equal(brain.ep.weights, ep_before)
+
+    def test_sleep_reduces_conflict_without_recharging_energy_or_repeating_forever(self):
+        brain = PLCAOmegaBrain(d_in=4, d_model=8, n_heads=2, d_out=3)
+        brain.homeostasis.energy = 0.8
+        brain.homeostasis.conflict = 0.9
+        before_energy = brain.homeostasis.energy
+        first = brain.scheduler_tick(scheduler_granted=True)
+        self.assertTrue(first["sleep_executed"])
+        self.assertEqual(first["energy"], before_energy)
+        self.assertAlmostEqual(first["conflict"], 0.45)
+        second = brain.scheduler_tick(scheduler_granted=True)
+        self.assertFalse(second["sleep_executed"])
+
+    def test_scheduler_rejects_truthy_string_grant(self):
+        brain = PLCAOmegaBrain(d_in=4, d_model=8, n_heads=2, d_out=3)
+        result = brain.scheduler_tick(scheduler_granted="false")
+        self.assertFalse(result["sleep_executed"])
 
 
 if __name__ == "__main__":
