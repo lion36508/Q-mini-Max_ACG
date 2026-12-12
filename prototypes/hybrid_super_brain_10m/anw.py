@@ -7,7 +7,8 @@ scheduler permit for one bounded replay tick.
 """
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
+from datetime import datetime, timezone
 import hashlib
 import json
 import math
@@ -245,6 +246,9 @@ class ANWCore(nn.Module):
         self.config = config or ANWConfig()
         self.config.validate()
         d = self.config.d_model
+        self.local_attention = SlidingWindowCausalAttention(
+            d, self.config.n_heads, self.config.local_window
+        )
         self.workspace = SpecialistGlobalWorkspace(self.config)
         self.world_predictor = nn.Sequential(nn.Linear(d, d), nn.Tanh())
         self.self_monitor = nn.GRUCell(d + 2, d)
@@ -270,7 +274,8 @@ class ANWCore(nn.Module):
         )
 
     def forward_tick(
-        self, observation: Tensor, state: ANWSessionState
+        self, observation: Tensor, state: ANWSessionState, *,
+        memory_context: Optional[Tensor] = None,
     ) -> tuple[ANWSessionState, TickDiagnostics]:
         d = self.config.d_model
         if observation.ndim != 2 or observation.shape[-1] != d:
@@ -283,11 +288,21 @@ class ANWCore(nn.Module):
             raise ValueError("observation and session state must share a device")
         if not torch.isfinite(observation).all():
             raise ValueError("observation contains non-finite values")
+        if memory_context is not None:
+            if memory_context.shape != observation.shape:
+                raise ValueError("memory_context must match observation shape")
+            if memory_context.device != observation.device:
+                raise ValueError("memory_context and observation must share a device")
+            if not torch.isfinite(memory_context).all():
+                raise ValueError("memory_context contains non-finite values")
+            workspace_input = observation + memory_context
+        else:
+            workspace_input = observation
 
         old_pool = state.workspace.mean(dim=1)
         predicted_pool = self.world_predictor(old_pool)
         updated_workspace, selected = self.workspace(
-            observation + state.self_state, state.workspace
+            workspace_input + state.self_state, state.workspace
         )
         new_pool = updated_workspace.mean(dim=1)
         residual = (new_pool - predicted_pool).float().square().mean(dim=-1)
@@ -307,6 +322,46 @@ class ANWCore(nn.Module):
         )
         return next_state, TickDiagnostics(residual, delta, selected)
 
+    def encode_sequence(
+        self,
+        sequence: Tensor,
+        state: ANWSessionState,
+        *,
+        episodic_index: Optional["BoundedEpisodicIndex"] = None,
+        retrieval_top_k: int = 4,
+    ) -> tuple[Tensor, ANWSessionState, tuple[TickDiagnostics, ...], tuple[Any, ...]]:
+        """Run local causal attention, then process tokens in temporal order.
+
+        Episodic recall is queried from each causally encoded token. The returned
+        matches contain exact, provenance-bearing records; summaries/vectors
+        never replace their canonical payloads.
+        """
+        if sequence.ndim != 3 or sequence.shape[-1] != self.config.d_model:
+            raise ValueError("sequence must have shape [batch, time, d_model]")
+        if sequence.shape[1] == 0:
+            raise ValueError("sequence length must be non-zero")
+        if sequence.shape[0] != state.workspace.shape[0]:
+            raise ValueError("sequence and session state batch sizes differ")
+        encoded = self.local_attention(sequence)
+        current_state = state
+        diagnostics: list[TickDiagnostics] = []
+        retrieved: list[Any] = []
+        for position in range(encoded.shape[1]):
+            token_state = encoded[:, position, :]
+            if episodic_index is None:
+                memory_context = None
+                retrieved.append(tuple())
+            else:
+                memory_context, matches = episodic_index.retrieve_context(
+                    token_state, top_k=retrieval_top_k
+                )
+                retrieved.append(matches)
+            current_state, diagnostic = self.forward_tick(
+                token_state, current_state, memory_context=memory_context
+            )
+            diagnostics.append(diagnostic)
+        return encoded, current_state, tuple(diagnostics), tuple(retrieved)
+
     def deliberate(
         self,
         observation: Tensor,
@@ -316,6 +371,7 @@ class ANWCore(nn.Module):
         max_ticks: Optional[int] = None,
         calibrator: Optional["ConfidenceCalibrator"] = None,
         evidence_present: bool | Tensor = False,
+        memory_context: Optional[Tensor] = None,
         confidence_threshold: float = 0.80,
     ) -> DeliberationResult:
         """Run bounded latent ticks. Uncalibrated confidence always abstains."""
@@ -339,7 +395,9 @@ class ANWCore(nn.Module):
         answered = torch.zeros(batch, device=observation.device, dtype=torch.bool)
         current_state = state
         for tick in range(max_ticks):
-            current_state, diag = self.forward_tick(observation, current_state)
+            current_state, diag = self.forward_tick(
+                observation, current_state, memory_context=memory_context
+            )
             diagnostics.append(diag)
             if tick + 1 < min_ticks:
                 continue
@@ -434,16 +492,23 @@ class EpisodicRecord:
     source: str
     checksum_sha256: str
     embedding: tuple[float, ...]
+    created_at: str
+    confidence: float
+    metadata_json: str
+
+    @property
+    def metadata(self) -> dict[str, Any]:
+        return json.loads(self.metadata_json)
 
 
 class BoundedEpisodicIndex:
-    """Immutable exact payloads plus separate retrieval vectors.
+    """Immutable source payloads plus a separate, hard-capped vector index.
 
-    Search scans a hard-capped in-memory bank (O(M*d)); Top-K limits results,
-    not scan work. This is bounded retrieval, not a sublinear ANN index.
+    Retrieval scans at most max_records vectors (O(M*d)); Top-K limits the
+    returned candidates, not scan work. This is bounded exact search, not ANN.
     """
 
-    SCHEMA_VERSION = 1
+    SCHEMA_VERSION = 2
 
     def __init__(self, max_records: int = 2048) -> None:
         if max_records <= 0:
@@ -452,22 +517,38 @@ class BoundedEpisodicIndex:
         self._records: dict[str, EpisodicRecord] = {}
         self._derived: dict[str, list[tuple[str, str]]] = {}
 
+    def __len__(self) -> int:
+        return len(self._records)
+
     @staticmethod
     def _checksum(payload: str) -> str:
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
     def add(
         self, record_id: str, payload: str, embedding: Tensor, *,
-        source: str = "unspecified",
+        source: str = "unspecified", confidence: float = 1.0,
+        metadata: Optional[dict[str, Any]] = None,
     ) -> EpisodicRecord:
         if not isinstance(record_id, str) or not record_id.strip():
             raise ValueError("record_id must be non-empty")
         if not isinstance(payload, str):
             raise TypeError("canonical payload must be exact UTF-8 text")
+        if not isinstance(source, str) or not source.strip():
+            raise ValueError("source provenance must be non-empty")
+        if not math.isfinite(confidence) or not 0.0 <= confidence <= 1.0:
+            raise ValueError("confidence must be finite and in [0, 1]")
+        if metadata is not None and not isinstance(metadata, dict):
+            raise TypeError("metadata must be a JSON-serializable dictionary")
         if record_id in self._records:
             raise ValueError("canonical episodic records are immutable; use a new versioned ID")
         if len(self._records) >= self.max_records:
             raise OverflowError("bounded episodic bank is full")
+        try:
+            metadata_json = json.dumps(
+                metadata or {}, ensure_ascii=False, sort_keys=True, allow_nan=False
+            )
+        except (TypeError, ValueError) as exc:
+            raise ValueError("metadata must contain finite JSON values") from exc
         vector = embedding.detach().to(device="cpu", dtype=torch.float32).reshape(-1)
         if vector.numel() == 0 or not torch.isfinite(vector).all():
             raise ValueError("embedding must be a non-empty finite vector")
@@ -478,7 +559,8 @@ class BoundedEpisodicIndex:
             raise ValueError("embedding norm must be positive")
         normalized = tuple(float(x) for x in (vector / norm).tolist())
         record = EpisodicRecord(
-            record_id, payload, source, self._checksum(payload), normalized
+            record_id, payload, source, self._checksum(payload), normalized,
+            datetime.now(timezone.utc).isoformat(), float(confidence), metadata_json,
         )
         self._records[record_id] = record
         return record
@@ -489,8 +571,14 @@ class BoundedEpisodicIndex:
             raise RuntimeError("canonical episodic payload checksum mismatch")
         return record
 
+    def delete(self, record_id: str) -> bool:
+        """Explicitly delete a source record and its derived summaries."""
+        existed = self._records.pop(record_id, None) is not None
+        self._derived.pop(record_id, None)
+        return existed
+
     def add_derived_summary(self, source_record_id: str, summary: str) -> str:
-        """Append a derived hypothesis; never modify the canonical source record."""
+        """Append a revisable derived hypothesis without changing source payload."""
         if self.get(source_record_id) is None:
             raise KeyError("source record does not exist")
         if not isinstance(summary, str):
@@ -505,7 +593,9 @@ class BoundedEpisodicIndex:
                 raise RuntimeError("derived summary checksum mismatch")
         return tuple(x[0] for x in self._derived.get(source_record_id, []))
 
-    def retrieve(self, query: Tensor, top_k: int = 4) -> list[tuple[EpisodicRecord, float]]:
+    def retrieve(
+        self, query: Tensor, top_k: int = 4
+    ) -> list[tuple[EpisodicRecord, float]]:
         if not 1 <= top_k <= max(1, len(self._records)):
             if not self._records and top_k >= 1:
                 return []
@@ -524,6 +614,27 @@ class BoundedEpisodicIndex:
         values, indices = torch.topk(scores, k=min(top_k, len(records)))
         return [(records[int(i)], float(v)) for v, i in zip(values, indices)]
 
+    def retrieve_context(
+        self, query: Tensor, top_k: int = 4
+    ) -> tuple[Tensor, Any]:
+        """Return a weighted latent vector and exact records supporting recall."""
+        if query.ndim == 1:
+            matches = self.retrieve(query, top_k)
+            if not matches:
+                return torch.zeros_like(query), []
+            scores = torch.tensor([score for _, score in matches], dtype=torch.float32)
+            weights = torch.softmax(scores, dim=0)
+            vectors = torch.tensor(
+                [record.embedding for record, _ in matches], dtype=torch.float32
+            )
+            context = (weights.unsqueeze(-1) * vectors).sum(dim=0)
+            return context.to(device=query.device, dtype=query.dtype), matches
+        if query.ndim == 2:
+            results = [self.retrieve_context(row, top_k) for row in query]
+            contexts = torch.stack([item[0] for item in results], dim=0)
+            return contexts, tuple(item[1] for item in results)
+        raise ValueError("query must have shape [d_model] or [batch, d_model]")
+
     def save(self, path: str | Path) -> None:
         destination = Path(path)
         destination.parent.mkdir(parents=True, exist_ok=True)
@@ -534,7 +645,8 @@ class BoundedEpisodicIndex:
                 {
                     "record_id": r.record_id, "payload": r.payload, "source": r.source,
                     "checksum_sha256": r.checksum_sha256,
-                    "embedding": list(r.embedding),
+                    "embedding": list(r.embedding), "created_at": r.created_at,
+                    "confidence": r.confidence, "metadata_json": r.metadata_json,
                 }
                 for r in self._records.values()
             ],
@@ -564,10 +676,15 @@ class BoundedEpisodicIndex:
             record = bank.add(
                 item["record_id"], item["payload"],
                 torch.tensor(item["embedding"], dtype=torch.float32),
-                source=item["source"],
+                source=item["source"], confidence=float(item["confidence"]),
+                metadata=json.loads(item["metadata_json"]),
             )
             if record.checksum_sha256 != item["checksum_sha256"]:
                 raise ValueError("episodic record checksum mismatch during load")
+            bank._records[item["record_id"]] = EpisodicRecord(
+                record.record_id, record.payload, record.source, record.checksum_sha256,
+                record.embedding, item["created_at"], record.confidence, record.metadata_json,
+            )
         for record_id, summaries in raw.get("derived", {}).items():
             if bank.get(record_id) is None:
                 raise ValueError("derived summary references a missing source record")
