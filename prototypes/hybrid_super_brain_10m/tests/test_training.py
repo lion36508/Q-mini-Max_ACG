@@ -176,10 +176,10 @@ class TestReproducibleTraining(unittest.TestCase):
     def test_gradient_accumulation_matches_single_token_weighted_batch(self):
         variable_path = self.root / "variable-length.jsonl"
         variable_path.write_text(
-            "\\n".join([
+            "\n".join([
                 json.dumps({"document_id": "long", "token_ids": [1, 2, 3, 4, 5, 6, 7, 8]}),
                 json.dumps({"document_id": "short", "token_ids": [9, 10, 11]}),
-            ]) + "\\n",
+            ]) + "\n",
             encoding="utf-8",
         )
         dataset = TokenizedJsonlDataset(
