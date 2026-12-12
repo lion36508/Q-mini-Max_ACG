@@ -350,6 +350,7 @@ class FunctionalCognition(nn.Module):
         observed_outcome: Optional[Tensor] = None,
         valid_next_token_mask: Optional[Tensor] = None,
         reasoning_ticks: int = 1,
+        rest_ticks: int = 0,
     ) -> tuple[Tensor, CognitiveSessionState, CognitiveDiagnostics]:
         if hidden.ndim != 3 or hidden.shape[-1] != self.config.d_model or hidden.shape[1] == 0:
             raise ValueError("hidden must have shape [batch, non-empty time, d_model]")
@@ -357,6 +358,12 @@ class FunctionalCognition(nn.Module):
         state.validate(self.config, batch_size=batch, device=hidden.device)
         if not isinstance(reasoning_ticks, int) or isinstance(reasoning_ticks, bool) or reasoning_ticks <= 0:
             raise ValueError("reasoning_ticks must be a positive integer")
+        if (
+            not isinstance(rest_ticks, int)
+            or isinstance(rest_ticks, bool)
+            or not 0 <= rest_ticks <= 1_000_000
+        ):
+            raise ValueError("rest_ticks must be an integer in [0, 1000000]")
 
         if prediction_residuals is None:
             raw_surprise = hidden.new_zeros(batch, time, dtype=torch.float32)
@@ -420,6 +427,12 @@ class FunctionalCognition(nn.Module):
         energy, surprise, coherence, curiosity = (
             homeostasis[:, 0], homeostasis[:, 1], homeostasis[:, 2], homeostasis[:, 3]
         )
+        # Rest is explicit scheduler input, not inferred wall-clock time.
+        # One rest tick restores one compute-tick unit; clamp to the normalized
+        # budget ceiling before the current sequence consumes its own ticks.
+        energy = (
+            energy + self.config.energy_cost_per_tick * rest_ticks
+        ).clamp(0.0, 1.0)
         identity = state.identity
         prior_focus = state.attention_focus
         attention_accumulator = state.attention_accumulator
