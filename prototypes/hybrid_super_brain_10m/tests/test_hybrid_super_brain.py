@@ -64,9 +64,13 @@ class TestHybridSuperBrain(unittest.TestCase):
         self.assertTrue(torch.isfinite(out.loss))
         self.assertTrue(torch.isfinite(out.language_loss))
         self.assertTrue(torch.isfinite(out.prediction_loss))
+        self.assertTrue(torch.isfinite(out.confidence_loss))
+        self.assertEqual(tuple(out.confidence_logits.shape), (2, 7))
         self.assertTrue(torch.allclose(
             out.loss,
-            out.language_loss + model.config.anw_prediction_loss_weight * out.prediction_loss,
+            out.language_loss
+            + model.config.anw_prediction_loss_weight * out.prediction_loss
+            + model.config.anw_confidence_loss_weight * out.confidence_loss,
         ))
         self.assertIsNotNone(out.anw_state)
         self.assertEqual(out.anw_state.tick_count, 14)
@@ -78,6 +82,7 @@ class TestHybridSuperBrain(unittest.TestCase):
             model.anw.local_attention.qkv.weight,
             model.anw.workspace.experts[0][0].weight,
             model.anw.world_predictor[0].weight,
+            model.anw.confidence_head.weight,
             model.anw_fusion[0].weight,
             model.anw_gate.weight,
         ):
@@ -162,6 +167,40 @@ class TestHybridSuperBrain(unittest.TestCase):
             full[:, 4:], suffix.logits, atol=3e-4, rtol=3e-4
         ))
         self.assertEqual(suffix.inference_state.consumed_tokens, 7)
+
+    def test_confidence_head_uses_explicit_correctness_targets(self):
+        model = HybridSuperBrain10M(self._integrated_config())
+        ids = torch.randint(0, model.config.vocab_size, (2, 6))
+        targets = torch.tensor([
+            [1.0, 1.0, 0.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0, 1.0],
+        ])
+        out = model(ids, labels=ids, confidence_targets=targets)
+        self.assertEqual(tuple(out.confidence_logits.shape), (2, 6))
+        self.assertTrue(torch.isfinite(out.confidence_loss))
+        model.zero_grad(set_to_none=True)
+        out.confidence_loss.backward()
+        self.assertIsNotNone(model.anw.confidence_head.weight.grad)
+        self.assertTrue(torch.isfinite(model.anw.confidence_head.weight.grad).all())
+
+    def test_confidence_targets_validate_shape_range_and_label_presence(self):
+        model = HybridSuperBrain10M(self._integrated_config())
+        ids = torch.randint(0, model.config.vocab_size, (1, 5))
+        with self.assertRaisesRegex(ValueError, "sequence_length - 1"):
+            model(ids, labels=ids, confidence_targets=torch.ones(1, 5))
+        with self.assertRaisesRegex(ValueError, r"must be in \[0, 1\]"):
+            model(ids, labels=ids, confidence_targets=torch.full((1, 4), 2.0))
+        with self.assertRaisesRegex(ValueError, "require labels"):
+            model(ids, confidence_targets=torch.ones(1, 4))
+
+    def test_confidence_training_ignores_masked_language_targets(self):
+        model = HybridSuperBrain10M(self._integrated_config())
+        ids = torch.randint(0, model.config.vocab_size, (1, 6))
+        labels = ids.clone()
+        labels[:, 1:4] = -100
+        out = model(ids, labels=labels)
+        self.assertTrue(torch.isfinite(out.confidence_loss))
+        self.assertTrue(torch.isfinite(out.loss))
 
     def test_integrated_anw_respects_latent_tick_budget(self):
         model = HybridSuperBrain10M(self._integrated_config())

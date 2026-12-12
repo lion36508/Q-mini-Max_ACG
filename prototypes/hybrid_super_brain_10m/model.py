@@ -43,6 +43,7 @@ class HybridConfig:
     anw_specialist_top_k: int = 2
     anw_max_reasoning_ticks: int = 4
     anw_prediction_loss_weight: float = 0.1
+    anw_confidence_loss_weight: float = 0.1
 
     def validate(self) -> None:
         if self.vocab_size <= 8 or self.d_model <= 0 or self.n_layers <= 0 or self.ffn_dim <= 0:
@@ -63,6 +64,8 @@ class HybridConfig:
             raise ValueError("anw_max_reasoning_ticks must be in [1, 4]")
         if not math.isfinite(self.anw_prediction_loss_weight) or self.anw_prediction_loss_weight < 0:
             raise ValueError("anw_prediction_loss_weight must be finite and non-negative")
+        if not math.isfinite(self.anw_confidence_loss_weight) or self.anw_confidence_loss_weight < 0:
+            raise ValueError("anw_confidence_loss_weight must be finite and non-negative")
 
 
 def five_symbol_ste(weight: Tensor, eps: float = 1e-8) -> Tensor:
@@ -442,6 +445,8 @@ class HybridOutput:
     retrieved_records: Optional[tuple[Any, ...]] = None
     language_loss: Optional[Tensor] = None
     prediction_loss: Optional[Tensor] = None
+    confidence_logits: Optional[Tensor] = None
+    confidence_loss: Optional[Tensor] = None
     inference_state: Optional[HybridInferenceState] = None
 
 
@@ -493,6 +498,7 @@ class HybridSuperBrain10M(nn.Module):
         anw_state: Optional[ANWSessionState] = None,
         episodic_index: Optional[BoundedEpisodicIndex] = None,
         inference_state: Optional[HybridInferenceState] = None,
+        confidence_targets: Optional[Tensor] = None,
     ) -> HybridOutput:
         if input_ids.ndim != 2 or input_ids.dtype not in (torch.int32, torch.int64):
             raise ValueError("input_ids must be an integer tensor with shape [batch, time]")
@@ -533,6 +539,8 @@ class HybridSuperBrain10M(nn.Module):
         anw_diagnostics = None
         retrieved_records = None
         prediction_loss = None
+        confidence_logits = None
+        confidence_loss = None
         if self.anw is not None:
             if reasoning_steps > c.anw_max_reasoning_ticks:
                 raise ValueError("reasoning_steps exceeds configured ANW latent tick budget")
@@ -547,6 +555,9 @@ class HybridSuperBrain10M(nn.Module):
             prediction_loss = torch.stack(
                 [item.prediction_residual for item in anw_diagnostics], dim=1
             ).mean()
+            confidence_logits = torch.stack(
+                [item.confidence_logit for item in anw_diagnostics], dim=1
+            )
             # Use each token's post-update workspace/self-state. This preserves
             # causality: no final-sequence workspace is broadcast backwards.
             workspace_trace = torch.stack(
@@ -558,11 +569,15 @@ class HybridSuperBrain10M(nn.Module):
             fusion = self.anw_fusion(torch.cat((workspace_trace, self_trace), dim=-1))
             gate = torch.sigmoid(self.anw_gate(x))
             x = x + gate * fusion
-        elif anw_state is not None or episodic_index is not None:
-            raise ValueError("anw_state/episodic_index require HybridConfig.enable_anw=True")
+        elif anw_state is not None or episodic_index is not None or confidence_targets is not None:
+            raise ValueError(
+                "anw_state/episodic_index/confidence_targets require HybridConfig.enable_anw=True"
+            )
         logits = F.linear(self.final_norm(x), self.token_embedding.weight, self.output_bias)
         language_loss = None
         loss = None
+        if confidence_targets is not None and labels is None:
+            raise ValueError("confidence_targets require labels for token alignment")
         if labels is not None:
             if labels.shape != input_ids.shape:
                 raise ValueError("labels must have the same shape as input_ids")
@@ -575,6 +590,34 @@ class HybridSuperBrain10M(nn.Module):
             loss = language_loss
             if prediction_loss is not None:
                 loss = loss + c.anw_prediction_loss_weight * prediction_loss
+            if confidence_logits is not None:
+                target_shape = labels[:, 1:].shape
+                if confidence_targets is None:
+                    targets = (
+                        logits[:, :-1, :].detach().argmax(dim=-1) == labels[:, 1:]
+                    ).to(dtype=confidence_logits.dtype)
+                else:
+                    if confidence_targets.shape != target_shape:
+                        raise ValueError(
+                            "confidence_targets must have shape [batch, sequence_length - 1]"
+                        )
+                    targets = confidence_targets.to(
+                        device=confidence_logits.device, dtype=confidence_logits.dtype
+                    )
+                    if not torch.isfinite(targets).all():
+                        raise ValueError("confidence_targets must be finite")
+                    if ((targets < 0) | (targets > 1)).any():
+                        raise ValueError("confidence_targets must be in [0, 1]")
+                valid_targets = labels[:, 1:] != -100
+                if not valid_targets.any():
+                    raise ValueError("confidence loss requires at least one non-ignored target")
+                confidence_element_loss = F.binary_cross_entropy_with_logits(
+                    confidence_logits[:, :-1], targets, reduction="none"
+                )
+                confidence_loss = (
+                    confidence_element_loss * valid_targets.to(confidence_element_loss.dtype)
+                ).sum() / valid_targets.sum().to(confidence_element_loss.dtype)
+                loss = loss + c.anw_confidence_loss_weight * confidence_loss
         next_inference_state = None
         if use_cache:
             next_inference_state = HybridInferenceState(
@@ -593,5 +636,7 @@ class HybridSuperBrain10M(nn.Module):
             retrieved_records=retrieved_records,
             language_loss=language_loss,
             prediction_loss=prediction_loss,
+            confidence_logits=confidence_logits,
+            confidence_loss=confidence_loss,
             inference_state=next_inference_state,
         )
