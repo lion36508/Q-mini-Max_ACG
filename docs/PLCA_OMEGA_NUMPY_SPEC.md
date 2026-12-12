@@ -78,8 +78,10 @@ input-size model.
 
 A prediction and event threshold are computed before a skip. Therefore an
 accepted skip does not have zero cost. No energy estimate is inferred from
-nonzero weights or a hand-selected operation multiplier. External measurement
-must provide compute cost and any rest credit.
+nonzero weights or a hand-selected operation multiplier. The caller may pass
+`measured_compute_cost` to an inference step; otherwise the energy-control state
+is unchanged by compute. External measurement must provide compute cost and
+any rest credit.
 
 ## Validation gates before any integration
 
