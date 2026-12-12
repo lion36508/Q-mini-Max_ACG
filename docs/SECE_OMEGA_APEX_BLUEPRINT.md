@@ -53,7 +53,7 @@ A Sheaf residual of zero means only that the encoded constraints are mutually co
 - Four bounded somatic controller outputs: dopamine analogue, norepinephrine analogue, serotonin analogue and cortisol/integrity shield.
 - Explicitly session-local fast weights and protected subspaces.
 - Exact-payload landmark vault with vector candidate retrieval and hash verification.
-- JEPA-style latent prediction, evidence-weighted belief update, risk-constrained planner and replay/rollback primitives.
+- Integrated JEPA-style latent prediction from caller-supplied action/next-observation pairs, optional counterfactual predictions, evidence-weighted belief updates, risk-constrained planner and replay/rollback primitives.
 
 These are operational modules. Their names do not imply biological chemistry, felt emotion, accurate Theory of Mind, independent agency or general causal understanding.
 
@@ -131,7 +131,7 @@ The damped KDK update is bounded to at most eight steps in the runtime controlle
 
 Stage 1 uses byte next-step NLL plus four aligned MTP horizons. The targets are explicitly masked at unavailable future positions. The somatic controller defaults to neutral mode so early language training does not receive unstable feedback.
 
-Stage 2 adds supplied world-prediction, calibration, causal-consistency and safety losses. The model package exposes objective composition, but interactive code, physics, adversarial and lifetime environments are deferred.
+Stage 2 adds supplied world-prediction, calibration, causal-consistency and safety losses. The model package exposes objective composition and an optional caller-supplied JEPA training path. It does not execute interventions or provide causal identification without a suitable external environment; interactive code, physics, adversarial and lifetime environments are deferred.
 
 ## 6. Scale configurations
 

@@ -20,7 +20,8 @@ class PowerLawHawkesMemory:
         self.capacity,self.exponent=capacity,float(exponent)
         self.events:list[MemoryEvent]=[]
     def add(self,event:MemoryEvent):
-        if event.salience<0 or not math.isfinite(event.timestamp): raise ValueError("invalid event")
+        if not math.isfinite(event.salience) or event.salience<0 or not math.isfinite(event.timestamp):
+            raise ValueError("event timestamp and salience must be finite; salience non-negative")
         if not event.vector or not all(math.isfinite(float(v)) for v in event.vector):
             raise ValueError("event vector must be non-empty and finite")
         if self.events and event.timestamp<self.events[-1].timestamp:
@@ -29,6 +30,8 @@ class PowerLawHawkesMemory:
         if len(self.events)>self.capacity: self.events=self.events[-self.capacity:]
     def retrieve(self,query:Tensor,now:float,top_k:int=8)->list[tuple[MemoryEvent,float]]:
         if top_k<=0 or not math.isfinite(now): raise ValueError("top_k positive and now finite are required")
+        if query.ndim!=1 or not query.is_floating_point() or not bool(torch.isfinite(query).all()):
+            raise ValueError("query must be a finite floating-point vector")
         ranked=[]
         for event in self.events:
             vector=torch.tensor(event.vector,dtype=query.dtype,device=query.device)

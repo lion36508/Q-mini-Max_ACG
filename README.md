@@ -213,3 +213,8 @@ These are reference components: landmark candidate selection still scans the sto
 ### Session memory persistence
 
 Use `save_session_state(path, state)` and `load_session_state(path)` to atomically persist caller-owned recurrent state, fast weights, self/ANW state, exact landmark payloads, hashes and Hawkes events. The loader uses PyTorch `weights_only=True` and validates the session format and landmark checksums. Keep these files private to their session; never load untrusted serialized files.
+
+
+### JEPA world-model and evidence-weighted belief interfaces
+
+`SECEOmegaEngine.forward(..., world_action=..., next_observation_target=...)` optionally returns a JEPA-style latent prediction loss. `predict_counterfactual` accepts candidate latent interventions, but does not execute them. `update_world_target` performs an explicit EMA update. `update_social_beliefs` applies finite, evidence-weighted posterior updates rather than accepting statements as ground truth.

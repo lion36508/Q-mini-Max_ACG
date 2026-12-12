@@ -37,6 +37,9 @@ class SparseLandmarkVault:
         return record.record_id
     def retrieve(self,query:Tensor,now:float|None=None,*,top_k:int=4,min_score:float=-1.0)->list[tuple[LandmarkRecord,float]]:
         if query.ndim!=1 or top_k<=0: raise ValueError("query must be a vector and top_k positive")
+        if not query.is_floating_point() or not bool(torch.isfinite(query).all()):
+            raise ValueError("query must be a finite floating-point vector")
+        if not math.isfinite(min_score): raise ValueError("min_score must be finite")
         if now is not None and not math.isfinite(now): raise ValueError("now must be finite")
         ranked=[]
         for record in self._records:
@@ -70,6 +73,8 @@ class SparseLandmarkVault:
             raise ValueError("invalid landmark record list/capacity")
         for item in raw_records:
             if not isinstance(item,dict): raise TypeError("landmark record must be a dictionary")
+            if not isinstance(item.get("payload"),(bytes,bytearray)):
+                raise TypeError("landmark payload must be bytes")
             record=LandmarkRecord(
                 int(item["record_id"]),tuple(float(v) for v in item["key"]),bytes(item["payload"]),
                 str(item["sha256"]),float(item["timestamp"]),float(item["confidence"]),str(item["source"]))

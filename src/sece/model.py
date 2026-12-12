@@ -24,6 +24,8 @@ from .workspace.anw import AutonomousNeuralWorkspace,ANWOutput
 from .workspace.landmark_vault import SparseLandmarkVault
 from .workspace.hawkes_memory import PowerLawHawkesMemory,MemoryEvent
 from .workspace.homeostasis import ou_time_jump
+from .workspace.world_curiosity import PredictiveWorldModel
+from .workspace.tom_friend import update_hypothesis_beliefs
 
 @dataclass
 class SECEOutput:
@@ -40,6 +42,7 @@ class SECEOutput:
     anw:ANWOutput
     byte_patch:EntropyBytePatchOutput
     landmark_context:Tensor
+    world_prediction:dict|None
 
 class SECEOmegaEngine(nn.Module):
     """Small-width unified model with explicit, isolated session state."""
@@ -91,6 +94,9 @@ class SECEOmegaEngine(nn.Module):
         self.self_model_engine=RecursiveSelfModel(d_model)
         self.somatic_bus=SomaticNeuromodulatoryBus()
         self.anw=AutonomousNeuralWorkspace(d_model,specialists=4)
+        # World actions are caller-supplied latent controls. The model does not
+        # execute an external environment or invent an outcome observation.
+        self.world_model=PredictiveWorldModel(d_model,d_model,d_model)
 
     def parameter_count(self)->int:
         return sum(p.numel() for p in self.parameters())
@@ -104,7 +110,8 @@ class SECEOmegaEngine(nn.Module):
                 acoustic_features:Tensor|None=None,ast_node_types:Tensor|None=None,
                 ast_edge_index:Tensor|None=None,ast_label_byte_ids:Tensor|None=None,
                 risk_input:Tensor|None=None,correctness_target:Tensor|None=None,
-                current_time:float|None=None,elapsed_seconds:float=0.0)->SECEOutput:
+                current_time:float|None=None,elapsed_seconds:float=0.0,
+                world_action:Tensor|None=None,next_observation_target:Tensor|None=None)->SECEOutput:
         if byte_ids.ndim!=2 or byte_ids.shape[1]==0:
             raise ValueError("byte_ids must have non-empty shape [batch,time]")
         if byte_ids.dtype not in (torch.uint8,torch.int8,torch.int16,torch.int32,torch.int64):
@@ -169,6 +176,12 @@ class SECEOmegaEngine(nn.Module):
         probs=torch.softmax(preliminary.float(),dim=-1)
         entropy=-(probs*probs.clamp_min(1e-9).log()).sum(-1).mean(-1)
         summary=x.mean(dim=1)
+        if (world_action is None)!=(next_observation_target is None):
+            raise ValueError("world_action and next_observation_target must be supplied together")
+        world_prediction=None
+        if world_action is not None:
+            world_prediction=self.world_model(summary,world_action.to(summary),
+                                               next_observation_target.to(summary))
         if previous_self is None:
             prediction_error=torch.zeros(summary.shape[0],device=x.device,dtype=summary.dtype)
         else:
@@ -183,7 +196,8 @@ class SECEOmegaEngine(nn.Module):
         sheaf=verifier(sections)
         integrity=sheaf.energy
         intero=self.interoception_engine(prediction_error,integrity,risk,previous_free)
-        curiosity=torch.tanh(entropy/(torch.tensor(float(self.vocab_size),device=x.device).log()))
+        language_curiosity=torch.tanh(entropy/(torch.tensor(float(self.vocab_size),device=x.device).log()))
+        curiosity=language_curiosity if world_prediction is None else torch.tanh(world_prediction["curiosity"])
         somatic=self.somatic_bus(intero.valence,curiosity,intero.fear_proxy,integrity,
                                  neutral=self.somatic_neutral)
         self_output=self.self_model_engine(summary,previous_self,prediction_error,integrity,
@@ -226,6 +240,8 @@ class SECEOmegaEngine(nn.Module):
             "mean_byte_entropy":byte_patch.entropy.mean().detach(),
             "mean_byte_surprisal":byte_patch.surprisal.mean().detach(),
             "mean_landmark_context_norm":landmark_context.norm(dim=-1).mean().detach(),
+            "world_prediction_loss":None if world_prediction is None else world_prediction["loss"].detach(),
+            "world_model_curiosity":None if world_prediction is None else world_prediction["curiosity"].mean().detach(),
             "thought_steps":thought.steps_used.detach(),
             "sheaf_consistent":sheaf.consistent.detach(),
             "anw_continue_probability":anw.continue_probability.detach(),
@@ -235,7 +251,7 @@ class SECEOmegaEngine(nn.Module):
         })
         return SECEOutput(logits,mtp,hidden,state,sheaf.energy,thought.energy,
                           thought.selected_banks,intero,self_output,somatic,anw,byte_patch,
-                          landmark_context)
+                          landmark_context,world_prediction)
 
     @torch.no_grad()
     def remember_exact(self,payload:bytes|str,key:Tensor,state:SECEState,*,timestamp:float,
@@ -245,6 +261,13 @@ class SECEOmegaEngine(nn.Module):
             payload=payload.encode("utf-8")
         if not isinstance(payload,(bytes,bytearray)):
             raise TypeError("payload must be bytes or UTF-8 text")
+        if not torch.isfinite(torch.tensor(float(timestamp))):
+            raise ValueError("timestamp must be finite")
+        if not 0.0<=confidence<=1.0:
+            raise ValueError("confidence must be in [0,1]")
+        previous_events=state.workspace.hawkes_memory
+        if previous_events is not None and previous_events.events and timestamp<previous_events.events[-1].timestamp:
+            raise ValueError("timestamp must not precede the last session event")
         key=key.detach().reshape(-1).float()
         if key.numel()!=self.d_model:
             raise ValueError("landmark key must match d_model")
@@ -296,8 +319,21 @@ class SECEOmegaEngine(nn.Module):
         now=float(current_time if current_time is not None else
                   state.workspace.diagnostics.get("last_landmark_timestamp",0.0))
         contexts=[]
+        events=state.workspace.hawkes_memory
         for query in queries:
-            matches=vault.retrieve(query.detach().float(),now,top_k=8,min_score=0.0)
+            ranked={}
+            # Event-memory scores provide a power-law recency/importance prior.
+            # The vault remains the source of canonical exact bytes.
+            if events is not None:
+                for event,event_score in events.retrieve(query.detach().float(),now,top_k=8):
+                    event_key=torch.tensor(event.vector,device=queries.device,dtype=torch.float32)
+                    for record,vault_score in vault.retrieve(event_key,now,top_k=1,min_score=0.0):
+                        ranked[record.record_id]=(record,max(float(event_score),0.0)+max(float(vault_score),0.0))
+            # Fallback for records restored from a vault without matching events.
+            for record,vault_score in vault.retrieve(query.detach().float(),now,top_k=8,min_score=0.0):
+                previous=ranked.get(record.record_id,(record,0.0))[1]
+                ranked[record.record_id]=(record,max(previous,float(vault_score)))
+            matches=sorted(ranked.values(),key=lambda pair:pair[1],reverse=True)[:8]
             if not matches:
                 contexts.append(queries.new_zeros((self.d_model,)))
                 continue
@@ -322,6 +358,25 @@ class SECEOmegaEngine(nn.Module):
             keys,values,current,protected_basis=state.workspace.protected_basis,learning_rate=lr)
         state.workspace.fast_weights=updated
         return report
+
+    def predict_counterfactual(self,observation:Tensor,interventions:Tensor)->Tensor:
+        """Predict latent outcomes under caller-supplied actions; no environment executes them."""
+        return self.world_model.counterfactual_predict(observation,interventions)
+
+    @torch.no_grad()
+    def update_world_target(self,momentum:float=0.99)->None:
+        self.world_model.update_target(momentum)
+
+    @torch.no_grad()
+    def update_social_beliefs(self,state:SECEState,evidence_log_likelihood:dict[str,float],
+                              prior:dict[str,float]|None=None)->dict[str,float]:
+        """Update evidence-weighted hypotheses; user assertions are not treated as proof."""
+        baseline=prior or state.workspace.user_belief
+        if not baseline:
+            baseline={key:1.0 for key in evidence_log_likelihood}
+        posterior=update_hypothesis_beliefs(baseline,evidence_log_likelihood)
+        state.workspace.user_belief=posterior
+        return posterior
 
     @torch.no_grad()
     def set_protected_core(self,basis:Tensor,state:SECEState|None=None):
