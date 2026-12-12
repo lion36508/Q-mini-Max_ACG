@@ -560,8 +560,12 @@ class PrototypeTrainer:
         language_loss = 0.0
         prediction_loss = 0.0
         confidence_loss = 0.0
+        cognitive_loss = 0.0
+        social_prediction_loss = 0.0
         prediction_batches = 0
         confidence_batches = 0
+        cognitive_batches = 0
+        social_batches = 0
         expected_refinement_steps = 0.0
         max_refinement_steps_executed = 0
 
@@ -595,6 +599,14 @@ class PrototypeTrainer:
             if confidence_value is not None:
                 confidence_loss += float(confidence_value.detach().float().cpu()) * weight
                 confidence_batches += 1
+            cognitive_value = getattr(output, "cognitive_loss", None)
+            if cognitive_value is not None:
+                cognitive_loss += float(cognitive_value.detach().float().cpu()) * weight
+                cognitive_batches += 1
+            social_value = getattr(output, "social_prediction_loss", None)
+            if social_value is not None:
+                social_prediction_loss += float(social_value.detach().float().cpu()) * weight
+                social_batches += 1
             expected_depth = getattr(output, "expected_refinement_steps", None)
             if expected_depth is not None:
                 depth_targets = expected_depth[:, :-1]
@@ -635,6 +647,8 @@ class PrototypeTrainer:
             "language_loss": language_loss,
             "prediction_loss": prediction_loss if prediction_batches else 0.0,
             "confidence_loss": confidence_loss if confidence_batches else 0.0,
+            "cognitive_loss": cognitive_loss if cognitive_batches else 0.0,
+            "social_prediction_loss": social_prediction_loss if social_batches else 0.0,
             "expected_refinement_steps": expected_refinement_steps,
             "refinement_steps_executed_max": max_refinement_steps_executed,
             "gradient_accumulation_targets": total_targets,
@@ -655,8 +669,12 @@ class PrototypeTrainer:
         total_objective = 0.0
         total_prediction_loss = 0.0
         total_confidence_loss = 0.0
+        total_cognitive_loss = 0.0
+        total_social_prediction_loss = 0.0
         prediction_batches = 0
         confidence_batches = 0
+        cognitive_batches = 0
+        social_batches = 0
         total_refinement_steps = 0.0
         max_refinement_steps_executed = 0
         total_tokens = 0
@@ -686,6 +704,14 @@ class PrototypeTrainer:
                 if confidence_value is not None:
                     total_confidence_loss += float(confidence_value.detach().float().cpu()) * targets
                     confidence_batches += 1
+                cognitive_value = getattr(output, "cognitive_loss", None)
+                if cognitive_value is not None:
+                    total_cognitive_loss += float(cognitive_value.detach().float().cpu()) * targets
+                    cognitive_batches += 1
+                social_value = getattr(output, "social_prediction_loss", None)
+                if social_value is not None:
+                    total_social_prediction_loss += float(social_value.detach().float().cpu()) * targets
+                    social_batches += 1
                 expected_depth = getattr(output, "expected_refinement_steps", None)
                 if expected_depth is not None:
                     depth_targets = expected_depth[:, :-1]
@@ -715,6 +741,10 @@ class PrototypeTrainer:
             metrics["validation_prediction_loss"] = total_prediction_loss / total_tokens
         if confidence_batches:
             metrics["validation_confidence_loss"] = total_confidence_loss / total_tokens
+        if cognitive_batches:
+            metrics["validation_cognitive_loss"] = total_cognitive_loss / total_tokens
+        if social_batches:
+            metrics["validation_social_prediction_loss"] = total_social_prediction_loss / total_tokens
         return metrics
 
     @staticmethod
