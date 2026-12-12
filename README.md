@@ -171,3 +171,19 @@ Compute-in-memory and neuromorphic silicon are future hardware co-design targets
 The [ANW integration contract](docs/AUTONOMOUS_NEURAL_WORKSPACE.md) is the design specification for the cognitive workspace research direction. A **first untrained executable prototype** is now available inside the 10M Hybrid Super-Brain test-bed and passes CPU CI. Implemented/tested pieces include per-session save/load and isolation, chunk-resumable local causal attention, exact-payload episodic recall with provenance and deletion, Top-K specialist workspace routing, optional one-model language fusion, bounded latent ticks and an auxiliary workspace prediction-residual loss.
 
 Important limits remain: attention is an unfused reference kernel, retrieval is a hard-capped CPU (O(Md)) scan rather than an indexed/ANN backend, prediction residual is not full variational free energy, confidence/world-model heads are not trained or calibrated on real task data, and there is no production scheduler or 50M/500M/2B integration yet. The prototype’s passing tests establish implementation correctness on those fixtures—not task quality, speed, energy savings, consciousness or readiness to scale.
+
+
+## SECE-Ω Apex engineering package
+
+The original `prototypes/sece_omega_core/` reference remains preserved. A separate installable package now lives in `src/sece/` and adds explicit state contracts, five-symbol quantization/archive tools, an integer pair-LUT reference, dual-form wave dynamics, Cl(3,0) mixing, chunked null-space plasticity, local emergency attention, four-stream Sinkhorn fusion, routed attractors, sheaf consistency, exact arithmetic, workspace services and a small byte-language engine.
+
+This is an engineering expansion, **not** a trained 2.02B model or a claim of Transformer superiority. See [implementation status](docs/SECE_OMEGA_APEX_IMPLEMENTATION_STATUS.md), [mathematical contracts](docs/SECE_OMEGA_APEX_MATH.md), and the [2.02B budget/math verifier](prototypes/sece_omega_core/SECE_OMEGA_2B_MATH_VERIFICATION.md).
+
+With PyTorch installed, run the reference tests using:
+
+```bash
+python -m pip install -e '.[torch]'
+python -m unittest discover -s tests -p 'test_sece_apex.py' -v
+```
+
+Training entry point: `scripts/train_sece_byte.py` (requires a locally supplied, licensed corpus). Smoke benchmark: `benchmarks/sece_apex_smoke.py`. GPU/TPU kernel speed, energy, and trained task quality remain unverified.
