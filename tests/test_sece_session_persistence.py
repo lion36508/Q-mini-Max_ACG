@@ -61,6 +61,7 @@ class SECESessionPersistenceTests(unittest.TestCase):
         legacy["schema_version"]=1
         legacy["workspace"].pop("attention_keys")
         legacy["workspace"].pop("attention_values")
+        legacy["workspace"].pop("replay_buffer",None)
         restored=SECEState.from_state_dict(legacy)
         self.assertEqual(restored.session_id,"v1-legacy")
         self.assertEqual(restored.workspace.attention_keys,{})
