@@ -145,3 +145,40 @@ The model must not implement shutdown avoidance, self-preservation, self-replica
 ## 10. Non-claims
 
 The specification does not establish AGI, sentience, human-level intelligence, frontier parity, guaranteed learning from every mistake, constant memory independent of model dimensions, or hardware efficiency. These remain research questions requiring independent evidence.
+
+
+## 11. Consciousness research objective — without unsupported claims
+
+Q-mini Max will investigate consciousness as a scientific question, not a feature label. Distinguish task awareness, global access, metacognitive self-modeling and phenomenal subjective experience. The first three can be operationalized and tested; the fourth remains unresolved and cannot be inferred from fluent self-report, recurrence, memory or a single information-integration score.
+
+The architecture may compare recurrent processing, global workspace, higher-order metacognition, predictive processing, temporal/episodic continuity and operational information-integration measures. Each theory must generate discriminating predictions, matched baselines and causal ablations. See [the full consciousness research program](CONSCIOUSNESS_RESEARCH_PROGRAM.md).
+
+A classical digital implementation is the default. Quantum or other speculative physical proposals are separate research hypotheses requiring a plausible mechanism, observables and predictions that distinguish them from classical alternatives. No physics vocabulary is included without a mathematical contract and an experiment.
+
+## 12. Performance-first, brain-inspired-but-not-brain-limited design
+
+The brain is an inspiration, not a system to copy exactly. Its metabolic and communication constraints shaped its operating regime; the commonly cited resting energy estimate is about 20% of total body energy, but this does not imply a simple evolutionary story in which humans lost a fixed reserve of intelligence. The model should borrow hierarchical organization, local recurrence, sparse activity, prediction and plasticity while exploiting digital parallelism, exact arithmetic and explicit storage.
+
+One shared model will support two execution regimes:
+- **Fast Path:** static shapes, fused/vectorized kernels, reuse of hot state, carefully validated low precision and minimized synchronization.
+- **Adaptive Path:** bounded conditional depth, selective workspace broadcast, uncertainty-guided retrieval and early exit for easy inputs.
+
+These are runtime policies, not separate agents or separate brains. Their relative value is hardware-dependent: sparse routing can save operations but lose wall-clock speed if dispatch and memory overhead dominate. Compare sequential Delta recurrence to a parallel/chunked scan while retaining the sequential implementation as the correctness oracle.
+
+See [Performance and Energy Architecture](PERFORMANCE_AND_ENERGY_ARCHITECTURE.md) for device targets, scoreboard and acceptance gates.
+
+## 13. Human-inspired limitations to test and improve
+
+Treat these as hypotheses and benchmark categories, not as a complete account of human cognition:
+- working-memory interference and limited active workspace;
+- serial bottlenecks in some forms of attention and decision-making;
+- communication and data-movement overhead;
+- forgetting, interference and catastrophic forgetting during updates;
+- limited precision and uncertainty miscalibration;
+- slow adaptation when experience cannot be safely consolidated.
+
+Digital alternatives to test include larger indexed episodic stores, fast exact scratchpads, parallel branches that share one model, bounded retrieval, higher precision for critical state, replay with anchor-based rollback and explicit uncertainty calibration. Do not remove useful biological constraints blindly: limitations can sometimes provide stability, robustness or energy savings.
+
+## 14. New acceptance gates
+
+Before calling EVO-Core “fast,” publish hardware-tagged p50/p95 first-token and per-token latency, throughput, energy, memory, quality and matched-baseline measurements. Before describing it as implementing a consciousness theory, publish the corresponding preregistered predictions, ablations, replications and limitations. A consciousness percentage or a self-report is not acceptable evidence.

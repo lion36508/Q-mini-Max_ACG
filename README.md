@@ -132,3 +132,12 @@ See [the full roadmap](docs/ROADMAP.md) and [the 50M specification](docs/EVO_BRA
 The active source snapshot was migrated from [lion36508/Q-mini_QPR](https://github.com/lion36508/Q-mini_QPR), source commit `bd89ae3d9e3ef87dc6dda347b70f436f77188ff1`. The duplicated historical `models/QZ1-V1-FROZEN/` subtree was not copied again; the active root implementation and the separate `models/QZ1-V2/` track were retained. The source repository remains unchanged.
 
 **This is a migration and research foundation—not a finished 50M checkpoint.**
+
+## New research direction: consciousness, intelligence and speed
+
+Q-mini Max will use the brain as an inspiration, not a limit or a literal blueprint. The project now has two dedicated research programs:
+
+- [Consciousness research program](docs/CONSCIOUSNESS_RESEARCH_PROGRAM.md): separates task awareness, global access, metacognition and phenomenal consciousness; compares competing scientific theories and requires falsifiable tests. The project does not claim that a model is conscious.
+- [Performance and energy architecture](docs/PERFORMANCE_AND_ENERGY_ARCHITECTURE.md): specifies fast and adaptive execution regimes, hardware-specific optimization and a mandatory latency/throughput/energy scoreboard.
+
+The intent is to preserve useful biological ideas—recurrent processing, distributed specialization, prediction, memory and plasticity—while using digital advantages such as exact arithmetic, explicit large external storage, high-throughput parallel compute and reproducible resets. We will optimize measurable bottlenecks instead of assuming the brain has a simple unused intelligence reserve that only needs more energy.

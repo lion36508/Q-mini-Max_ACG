@@ -54,3 +54,10 @@ A pull request should contain:
 - known limitations and follow-up work.
 
 Respect review feedback and keep changes auditable. Thank you for contributing.
+
+
+## Consciousness and performance proposals
+
+Contributions about consciousness must distinguish functional access and metacognition from phenomenal subjective experience. Include competing theory predictions, preregistration, causal ablations, matched baselines and limits. Do not submit self-report text or a single scalar as proof of consciousness.
+
+Performance contributions must include reproducible hardware metadata, end-to-end profiles, p50/p95 latency, throughput, memory and energy where available. Compare against a matched baseline at equal task quality. Explain sparse-routing overhead, data movement and worst-case latency; theoretical FLOP reductions alone are insufficient.

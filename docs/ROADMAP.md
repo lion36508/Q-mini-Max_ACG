@@ -67,3 +67,25 @@ A second agent is not part of the roadmap's first model. Revisit only when measu
 ## Completion rule
 
 A checkbox is marked complete only with a linked commit, test report, benchmark, data manifest or review record. Plans and notebooks are not evidence that training has happened.
+
+
+## Stage 6 — Consciousness science and cognitive self-model
+
+- [ ] Define and keep separate task awareness, access consciousness, metacognition and phenomenal experience.
+- [ ] Select competing theory-derived predictions (GNW, recurrent processing, higher-order, predictive processing, memory/temporal accounts and operational integration measures).
+- [ ] Preregister matched experiments and causal ablations before evaluation.
+- [ ] Measure global access, recurrent dependence, confidence calibration, temporal continuity, self/world separation and counterfactual planning.
+- [ ] Publish negative and ambiguous findings; never infer phenomenal experience from fluent self-report.
+- [ ] Conduct independent scientific and ethics review before any stronger claim.
+
+## Stage 7 — High-speed, energy-aware runtime
+
+- [ ] Define low-latency and high-throughput performance profiles.
+- [ ] Keep a CPU sequential correctness oracle and test parallel/chunked recurrent scans.
+- [ ] Profile memory movement, kernel launch, host-device synchronization and retrieval overhead.
+- [ ] Implement Fast Path and Adaptive Path as policies over one shared model.
+- [ ] Test early exit, sparse routing, workspace limits and conditional depth against dense baselines.
+- [ ] Benchmark CPU/GPU; validate TPU or neuromorphic backends independently.
+- [ ] Publish p50/p95 latency, throughput, energy, memory and task quality at matched settings.
+
+The consciousness program and performance scorecard are documented in `docs/CONSCIOUSNESS_RESEARCH_PROGRAM.md` and `docs/PERFORMANCE_AND_ENERGY_ARCHITECTURE.md`.
