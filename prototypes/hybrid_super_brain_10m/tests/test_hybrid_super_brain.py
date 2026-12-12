@@ -141,6 +141,28 @@ class TestHybridSuperBrain(unittest.TestCase):
                 past_key_values=state.past_key_values, use_cache=True,
             )
 
+    def test_unified_inference_state_supports_legacy_base_model(self):
+        config = HybridConfig(
+            vocab_size=64, d_model=32, n_layers=2, n_heads=4, n_kv_heads=2,
+            ffn_dim=64, max_seq_len=32, refinement_dim=16,
+        )
+        model = HybridSuperBrain10M(config).eval()
+        ids = torch.randint(0, config.vocab_size, (1, 7))
+        with torch.inference_mode():
+            full = model(ids).logits
+            prefix = model(ids[:, :4], use_cache=True)
+        self.assertIsNone(prefix.inference_state.anw_state)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "base-state.pt"
+            prefix.inference_state.save(path, config=config)
+            restored = HybridInferenceState.load(path, config=config)
+            with torch.inference_mode():
+                suffix = model(ids[:, 4:], inference_state=restored, use_cache=True)
+        self.assertTrue(torch.allclose(
+            full[:, 4:], suffix.logits, atol=3e-4, rtol=3e-4
+        ))
+        self.assertEqual(suffix.inference_state.consumed_tokens, 7)
+
     def test_integrated_anw_respects_latent_tick_budget(self):
         model = HybridSuperBrain10M(self._integrated_config())
         ids = torch.randint(0, model.config.vocab_size, (1, 5))
