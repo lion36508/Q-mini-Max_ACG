@@ -36,8 +36,10 @@ class SECESessionPersistenceTests(unittest.TestCase):
                               attractors_per_bank=4,emergency_layers=(2,),emergency_window=4).eval()
         model.set_emergency_attention_alpha(1.0)
         state=SECEState(session_id="stream-checkpoint")
-        model(torch.randint(0,256,(1,7)),state,streaming=True)
+        token_ids=torch.randint(0,256,(1,12))
+        model(token_ids[:,:7],state,streaming=True)
         self.assertIn("1",state.workspace.attention_keys)
+        uninterrupted=state.clone()
         with tempfile.TemporaryDirectory() as directory:
             path=Path(directory)/"session.pt"
             save_session_state(path,state)
@@ -47,8 +49,11 @@ class SECESessionPersistenceTests(unittest.TestCase):
                                     state.workspace.attention_keys["1"]))
         self.assertTrue(torch.equal(restored.workspace.attention_values["1"],
                                     state.workspace.attention_values["1"]))
-        next_out=model(torch.randint(0,256,(1,5)),restored,streaming=True)
-        self.assertTrue(torch.isfinite(next_out.logits).all())
+        resumed_out=model(token_ids[:,7:],restored,streaming=True)
+        uninterrupted_out=model(token_ids[:,7:],uninterrupted,streaming=True)
+        self.assertTrue(torch.isfinite(resumed_out.logits).all())
+        self.assertTrue(torch.allclose(resumed_out.logits,uninterrupted_out.logits,
+                                       atol=1e-6,rtol=1e-6))
 
     def test_legacy_v1_state_migrates_without_stream_cache(self):
         legacy=SECEState(session_id="v1-legacy").state_dict()

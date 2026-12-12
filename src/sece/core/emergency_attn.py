@@ -80,13 +80,15 @@ class EmergencyAttention(nn.Module):
             k_past=k_new[:,:,:0,:]
             v_past=v_new[:,:,:0,:]
         else:
-            expected=(b,self.heads,n,self.head_dim)
             if state.keys.ndim!=4 or state.values.shape!=state.keys.shape:
                 raise ValueError("saved GQA cache key/value shapes are invalid")
             if state.keys.shape[:2]!=(b,self.kv_heads) or state.keys.shape[-1]!=self.head_dim:
                 raise ValueError("saved GQA cache batch/head dimensions are incompatible")
             if state.keys.shape[-2]>self.window-1:
                 raise ValueError("saved GQA cache exceeds the configured sliding window")
+            if (not state.keys.is_floating_point() or not state.values.is_floating_point() or
+                not bool(torch.isfinite(state.keys).all() and torch.isfinite(state.values).all())):
+                raise ValueError("saved GQA cache must contain finite floating-point tensors")
             k_past=state.keys.to(device=x.device,dtype=k_new.dtype)
             v_past=state.values.to(device=x.device,dtype=v_new.dtype)
         cache_length=k_past.shape[-2]

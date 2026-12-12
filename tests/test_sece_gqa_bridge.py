@@ -40,6 +40,32 @@ class SECEGroupedQueryBridgeTests(unittest.TestCase):
         self.assertTrue(torch.equal(bridge(original),original))
         with self.assertRaises(ValueError): bridge.set_gate(1.2)
         with self.assertRaises(ValueError): bridge.set_gate(float("nan"))
+    def test_streaming_chunks_match_full_sequence_and_cache_only_kv_heads(self):
+        torch.manual_seed(31)
+        bridge=EmergencyAttention(128,heads=16,kv_heads=4,window=5).eval()
+        x=torch.randn(2,17,128)
+        expected=bridge(x)
+        state=None
+        parts=[]
+        for chunk in (x[:,:2],x[:,2:9],x[:,9:13],x[:,13:]):
+            output,state=bridge.forward_streaming(chunk,state)
+            parts.append(output)
+            self.assertEqual(state.keys.shape[:2],(2,4))
+            self.assertLessEqual(state.keys.shape[-2],4)
+            self.assertEqual(state.values.shape,state.keys.shape)
+        actual=torch.cat(parts,dim=1)
+        self.assertTrue(torch.allclose(expected,actual,atol=1e-6,rtol=1e-6))
+
+    def test_streaming_state_rejects_wrong_kv_head_count(self):
+        bridge=EmergencyAttention(128,heads=16,kv_heads=4,window=5)
+        x=torch.randn(1,2,128)
+        wrong=type("Cache",(),{
+            "keys":torch.zeros(1,16,2,8),
+            "values":torch.zeros(1,16,2,8)
+        })()
+        with self.assertRaises(ValueError):
+            bridge.forward_streaming(x,wrong)
+
     def test_engine_selects_gqa_heads_for_small_width_and_sets_alpha(self):
         model=SECEOmegaEngine(d_model=8,layers=6,modes=2,attractor_banks=4,attractors_per_bank=4)
         bridge=model.blocks[5].emergency_attention
