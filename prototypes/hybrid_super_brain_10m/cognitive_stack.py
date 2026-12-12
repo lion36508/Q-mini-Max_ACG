@@ -62,6 +62,10 @@ class CognitiveSessionState:
     homeostasis: Tensor
     identity: Tensor
     attention_focus: Tensor
+    attention_accumulator: Tensor
+    attention_weight_sum: Tensor
+    attention_weighted_log_sum: Tensor
+    attention_count: Tensor
     event_vectors: Tensor
     event_valence: Tensor
     event_cursor: Tensor
@@ -94,6 +98,10 @@ class CognitiveSessionState:
             homeostasis=homeostasis,
             identity=torch.zeros(batch_size, d, device=device, dtype=dtype),
             attention_focus=torch.zeros(batch_size, d, device=device, dtype=dtype),
+            attention_accumulator=torch.zeros(batch_size, d, device=device, dtype=torch.float32),
+            attention_weight_sum=torch.zeros(batch_size, device=device, dtype=torch.float32),
+            attention_weighted_log_sum=torch.zeros(batch_size, device=device, dtype=torch.float32),
+            attention_count=torch.zeros(batch_size, device=device, dtype=torch.long),
             event_vectors=torch.zeros(batch_size, e, d, device=device, dtype=dtype),
             event_valence=torch.zeros(batch_size, e, device=device, dtype=torch.float32),
             event_cursor=torch.zeros(batch_size, device=device, dtype=torch.long),
@@ -120,8 +128,9 @@ class CognitiveSessionState:
         if not isinstance(payload, dict):
             raise ValueError("cognitive state payload must be a tensor dictionary")
         names = (
-            "homeostasis", "identity", "attention_focus", "event_vectors",
-            "event_valence", "event_cursor", "event_count", "actor_beliefs",
+            "homeostasis", "identity", "attention_focus", "attention_accumulator",
+            "attention_weight_sum", "attention_weighted_log_sum", "attention_count",
+            "event_vectors", "event_valence", "event_cursor", "event_count", "actor_beliefs",
             "actor_active", "fast_left", "fast_right", "fast_cursor",
             "fast_update_count",
         )
@@ -145,6 +154,8 @@ class CognitiveSessionState:
         d, e, a, r = config.d_model, config.max_events, config.max_actors, config.fast_rank
         expected = {
             "identity": (b, d), "attention_focus": (b, d),
+            "attention_accumulator": (b, d), "attention_weight_sum": (b,),
+            "attention_weighted_log_sum": (b,), "attention_count": (b,),
             "event_vectors": (b, e, d), "event_valence": (b, e),
             "event_cursor": (b,), "event_count": (b,),
             "actor_beliefs": (b, a, d), "actor_active": (b, a),
@@ -159,20 +170,25 @@ class CognitiveSessionState:
                 raise ValueError(f"cognitive state {name} is on the wrong device")
         if self.homeostasis.dtype not in (torch.float16, torch.bfloat16, torch.float32, torch.float64):
             raise ValueError("homeostasis must use a floating-point dtype")
-        for name in ("event_cursor", "event_count", "fast_cursor", "fast_update_count"):
+        if device is not None and self.homeostasis.device != device:
+            raise ValueError("cognitive state homeostasis is on the wrong device")
+        for name in ("event_cursor", "event_count", "fast_cursor", "fast_update_count", "attention_count"):
             if getattr(self, name).dtype != torch.long:
                 raise ValueError(f"cognitive state {name} must use int64")
         if self.actor_active.dtype != torch.bool:
             raise ValueError("actor_active must use bool")
         floating = (
             self.homeostasis, self.identity, self.attention_focus,
-            self.event_vectors, self.event_valence, self.actor_beliefs,
-            self.fast_left, self.fast_right,
+            self.attention_accumulator, self.attention_weight_sum,
+            self.attention_weighted_log_sum, self.event_vectors,
+            self.event_valence, self.actor_beliefs, self.fast_left, self.fast_right,
         )
         if any(not torch.isfinite(value).all() for value in floating):
             raise ValueError("cognitive state contains non-finite values")
         if ((self.homeostasis < 0.0) | (self.homeostasis > 1.0)).any():
             raise ValueError("homeostatic variables must be within [0, 1]")
+        if ((self.attention_count < 0) | (self.attention_weight_sum < 0)).any():
+            raise ValueError("attention accumulator counters cannot be negative")
         if ((self.event_cursor < 0) | (self.event_cursor >= e)).any():
             raise ValueError("event_cursor is outside the event ring")
         if ((self.event_count < 0) | (self.fast_update_count < 0)).any():
@@ -354,27 +370,19 @@ class FunctionalCognition(nn.Module):
         )
         identity = state.identity
         prior_focus = state.attention_focus
+        attention_accumulator = state.attention_accumulator
+        attention_weight_sum = state.attention_weight_sum
+        attention_weighted_log_sum = state.attention_weighted_log_sum
+        attention_count = state.attention_count
         event_vectors = state.event_vectors.clone()
         event_valence = state.event_valence.clone()
         event_cursor = state.event_cursor.clone()
         event_count = state.event_count.clone()
         batch_index = torch.arange(batch, device=hidden.device)
 
-        # Causal, O(T) salience summaries. Each position sees only its prefix.
+        # Online causal attention schema with persistent sufficient statistics.
+        # Carrying these sums makes chunked inference equivalent to one-shot input.
         salience_logits = self.salience(working).squeeze(-1).float().clamp(-8.0, 8.0)
-        salience_weights = torch.exp(salience_logits)
-        cumulative_weight = salience_weights.cumsum(dim=1).clamp_min(1e-8)
-        cumulative_content = (salience_weights.unsqueeze(-1) * working.float()).cumsum(dim=1)
-        focus_prefix = cumulative_content / cumulative_weight.unsqueeze(-1)
-        weighted_log_weight = (salience_weights * salience_logits).cumsum(dim=1)
-        entropy = (cumulative_weight.log() - weighted_log_weight / cumulative_weight).clamp_min(0.0)
-        positions = torch.arange(1, time + 1, device=hidden.device, dtype=torch.float32)
-        log_positions = positions.clamp_min(2.0).log().unsqueeze(0)
-        normalized_entropy = torch.where(
-            positions.unsqueeze(0) > 1,
-            entropy / log_positions,
-            torch.zeros_like(entropy),
-        ).clamp(0.0, 1.0)
 
         output_tokens = []
         homeostasis_trace = []
@@ -383,8 +391,26 @@ class FunctionalCognition(nn.Module):
         novelty_trace = []
         surprise_trace = []
         stuck_trace = []
+        entropy_trace = []
         for t in range(time):
             token = working[:, t]
+            salience_logit = salience_logits[:, t]
+            salience_weight = torch.exp(salience_logit)
+            attention_weight_sum = attention_weight_sum + salience_weight
+            attention_accumulator = attention_accumulator + salience_weight.unsqueeze(-1) * token.float()
+            attention_weighted_log_sum = attention_weighted_log_sum + salience_weight * salience_logit
+            attention_count = attention_count + 1
+            focus = (attention_accumulator / attention_weight_sum.unsqueeze(-1).clamp_min(1e-8)).to(working.dtype)
+            entropy = (
+                attention_weight_sum.clamp_min(1e-8).log()
+                - attention_weighted_log_sum / attention_weight_sum.clamp_min(1e-8)
+            ).clamp_min(0.0)
+            log_count = attention_count.float().clamp_min(2.0).log()
+            normalized_entropy = torch.where(
+                attention_count > 1,
+                entropy / log_count,
+                torch.zeros_like(entropy),
+            ).clamp(0.0, 1.0)
             identity_norm = torch.linalg.vector_norm(identity.float(), dim=-1)
             similarity = F.cosine_similarity(token.float(), identity.float(), dim=-1, eps=1e-6)
             novelty = torch.where(
@@ -414,9 +440,8 @@ class FunctionalCognition(nn.Module):
             ).clamp(-1.0, 1.0)
             drives = torch.stack((1.0 - energy, surprise, 1.0 - coherence, 1.0 - curiosity), dim=-1)
 
-            focus = focus_prefix[:, t].to(working.dtype)
             focus_similarity = F.cosine_similarity(focus.float(), prior_focus.float(), dim=-1, eps=1e-6).clamp(0.0, 1.0)
-            stuck = (focus_similarity * (1.0 - normalized_entropy[:, t])).clamp(0.0, 1.0)
+            stuck = (focus_similarity * (1.0 - normalized_entropy)).clamp(0.0, 1.0)
             # If focus is both concentrated and repeatedly unchanged, deliberately
             # release it toward the current token rather than reinforcing the loop.
             meta_focus = torch.where(
@@ -453,6 +478,7 @@ class FunctionalCognition(nn.Module):
             novelty_trace.append(novelty)
             surprise_trace.append(surprise)
             stuck_trace.append(stuck)
+            entropy_trace.append(normalized_entropy)
 
         focused = torch.stack(output_tokens, dim=1)
         homeostasis_trace_tensor = torch.stack(homeostasis_trace, dim=1)
@@ -535,6 +561,10 @@ class FunctionalCognition(nn.Module):
             homeostasis=current_homeostasis.detach(),
             identity=identity.detach(),
             attention_focus=prior_focus.detach(),
+            attention_accumulator=attention_accumulator.detach(),
+            attention_weight_sum=attention_weight_sum.detach(),
+            attention_weighted_log_sum=attention_weighted_log_sum.detach(),
+            attention_count=attention_count.detach(),
             event_vectors=event_vectors.detach(),
             event_valence=event_valence.detach(),
             event_cursor=event_cursor.detach(),
@@ -553,7 +583,7 @@ class FunctionalCognition(nn.Module):
             drives=drives_trace_tensor,
             novelty=torch.stack(novelty_trace, dim=1),
             surprise=torch.stack(surprise_trace, dim=1),
-            attention_entropy=normalized_entropy,
+            attention_entropy=torch.stack(entropy_trace, dim=1),
             attention_stuck=torch.stack(stuck_trace, dim=1),
             branch_scores=branch_scores,
             selected_branch=selected_branch,
