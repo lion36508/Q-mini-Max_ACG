@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 import tempfile
 import torch
-from .contracts import SECEState
+from ..contracts import SECEState
 
 def save_session_state(path:str|os.PathLike[str],state:SECEState)->Path:
     """Atomically save a CPU-normalized session state dictionary."""
