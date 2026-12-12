@@ -1,22 +1,26 @@
-# Restoring the SECE-Ω historical source archive
+# Restoring the complete SECE-Ω history
 
-The complete historical ZIP will be stored at:
+The transfer notebook `SECE-OMEGA-Complete-History-GitHub-Transfer.ipynb` uploads the complete archive to this integration branch.
+
+It imports **125 individual historical files** under `research/sece_omega/history/` and also stores the original ZIP at:
 `research/sece_omega/SECE-OMEGA-COMPLETE-HISTORY.zip`
 
-After downloading it from GitHub, run:
+The imported snapshots preserve:
+- `history/sece_work/` — initial core source, early prototype, tests and documentation;
+- `history/sece_verify_extract/` — v0.1/v0.2 verification source and docs;
+- `history/sece_omega_v03/` — unified v0.3 source, configs, verification and Colab notebook;
+- `history/sece_omega_apex/` — Apex 24-layer code, five hardware/math upgrades, Cognitive Friend-Agent OS, Functional Affect and Causal Intervention, tests, reports and docs;
+- historical ZIPs, notebooks, mathematical audits, architecture blueprints and CPU reports.
 
-```bash
-unzip SECE-OMEGA-COMPLETE-HISTORY.zip -d sece_omega_history
-```
+## Transfer steps
 
-The archive preserves separate source snapshots and artifacts for:
-- the initial SECE-Ω core research and v0.1;
-- post-probabilistic v0.2 (Algorithmic Law, Clifford, Sheaf, Hyperbolic and AST);
-- unified v0.3 package, tests, gate reports and Colab notebook;
-- SECE-Ω Apex 24-layer package, hardware/math upgrades and CPU tests;
-- Functional Affect, Interoception, Neuromodulatory Somatic Loop, Active Causal Intervention, Recursive Self-Model and Coupled Social Valence;
-- math audits, architecture blueprints, historical CPU reports and verification notebooks.
+1. Download `SECE-OMEGA-COMPLETE-HISTORY.zip` from the ChatGPT conversation.
+2. Open the transfer notebook in Google Colab and upload that ZIP when prompted.
+3. Create a fine-grained GitHub token scoped only to `lion36508/Q-mini-Max_ACG` with Contents read/write permission. Enter it only in Colab's hidden prompt.
+4. Run the last cell and verify it reports `all_history_files_uploaded_and_verified`, 125 files, the expected SHA-256 and `main_modified: false`.
 
-Python/pytest caches are excluded. Multiple versions are kept separately rather than flattening files with colliding names. No trained checkpoint or private credentials are included.
+The transfer is a single fast-forward commit on `integration/sece-omega-apex-import`. It does not change `main`.
 
-**Validation status:** archive upload is pending until the transfer notebook is run. This is a source/history import, not evidence of T4/TPU training or model superiority.
+## Research-status boundary
+
+This is a preserved source/history archive, not a trained model release. CPU tests do not establish T4/TPU performance, 35M or 2.02B training, long-context quality, consciousness, or superiority to Transformers. No checkpoint is fabricated.
