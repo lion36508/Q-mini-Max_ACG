@@ -44,6 +44,9 @@ class HybridConfig:
     anw_max_reasoning_ticks: int = 4
     anw_prediction_loss_weight: float = 0.1
     anw_confidence_loss_weight: float = 0.1
+    adaptive_depth: bool = False
+    refinement_ponder_loss_weight: float = 0.01
+    adaptive_halt_threshold: float = 0.95
 
     def validate(self) -> None:
         if self.vocab_size <= 8 or self.d_model <= 0 or self.n_layers <= 0 or self.ffn_dim <= 0:
@@ -66,6 +69,15 @@ class HybridConfig:
             raise ValueError("anw_prediction_loss_weight must be finite and non-negative")
         if not math.isfinite(self.anw_confidence_loss_weight) or self.anw_confidence_loss_weight < 0:
             raise ValueError("anw_confidence_loss_weight must be finite and non-negative")
+        if not isinstance(self.adaptive_depth, bool):
+            raise ValueError("adaptive_depth must be a boolean")
+        if (
+            not math.isfinite(self.refinement_ponder_loss_weight)
+            or self.refinement_ponder_loss_weight < 0
+        ):
+            raise ValueError("refinement_ponder_loss_weight must be finite and non-negative")
+        if not math.isfinite(self.adaptive_halt_threshold) or not 0.0 < self.adaptive_halt_threshold < 1.0:
+            raise ValueError("adaptive_halt_threshold must be within (0, 1)")
 
 
 def five_symbol_ste(weight: Tensor, eps: float = 1e-8) -> Tensor:
@@ -205,7 +217,8 @@ class HybridBlock(nn.Module):
 
 
 class AdaptiveRefinement(nn.Module):
-    """Shared-weight latent refinement; runtime steps are bounded to 1..4."""
+    """Shared-weight latent refinement with optional ACT-style adaptive halting."""
+
     def __init__(self, config: HybridConfig) -> None:
         super().__init__()
         self.norm = nn.LayerNorm(config.d_model)
@@ -214,15 +227,76 @@ class AdaptiveRefinement(nn.Module):
         self.gate = nn.Linear(config.d_model, 1)
         self.depth_controller = nn.Linear(config.d_model, config.max_reasoning_steps)
 
-    def forward(self, x: Tensor, steps: int) -> tuple[Tensor, Tensor]:
-        if not 1 <= steps <= 4:
-            raise ValueError("reasoning_steps must be between 1 and 4")
-        depth_logits = self.depth_controller(x.mean(dim=1))
-        for _ in range(steps):
-            normalized = self.norm(x)
-            proposal = self.up(F.silu(self.down(normalized)))
-            x = x + torch.sigmoid(self.gate(normalized)) * proposal
-        return x, depth_logits
+    def _refine_once(self, x: Tensor) -> Tensor:
+        normalized = self.norm(x)
+        proposal = self.up(F.silu(self.down(normalized)))
+        return x + torch.sigmoid(self.gate(normalized)) * proposal
+
+    def forward(
+        self,
+        x: Tensor,
+        steps: int,
+        *,
+        adaptive: bool = False,
+        halt_threshold: float = 0.95,
+    ) -> tuple[Tensor, Tensor, Optional[Tensor], Tensor, int]:
+        """Return hidden state, halt logits, ponder loss, expected depth and executed depth.
+
+        Fixed mode preserves the previous deterministic loop. Adaptive training
+        uses differentiable ACT-style halting weights; evaluation uses thresholded
+        halting with a hard maximum.
+        """
+        if not isinstance(steps, int) or isinstance(steps, bool) or not 1 <= steps <= 4:
+            raise ValueError("reasoning_steps must be an integer between 1 and 4")
+        if not math.isfinite(halt_threshold) or not 0.0 < halt_threshold < 1.0:
+            raise ValueError("halt_threshold must be within (0, 1)")
+        batch = x.shape[0]
+
+        if not adaptive:
+            depth_logits = self.depth_controller(x.mean(dim=1))
+            for _ in range(steps):
+                x = self._refine_once(x)
+            expected = torch.full((batch,), float(steps), device=x.device, dtype=torch.float32)
+            return x, depth_logits, None, expected, steps
+
+        if self.training:
+            remaining = torch.ones(batch, 1, 1, device=x.device, dtype=x.dtype)
+            accumulated = torch.zeros_like(x)
+            expected = torch.zeros(batch, device=x.device, dtype=torch.float32)
+            logits_per_step: list[Tensor] = []
+            for step in range(steps):
+                x = self._refine_once(x)
+                halt_logit = self.depth_controller(x.mean(dim=1))[:, step]
+                logits_per_step.append(halt_logit)
+                probability = torch.sigmoid(halt_logit).to(x.dtype).view(batch, 1, 1)
+                if step == steps - 1:
+                    weight = remaining
+                    remaining = torch.zeros_like(remaining)
+                else:
+                    weight = remaining * probability
+                    remaining = remaining * (1.0 - probability)
+                accumulated = accumulated + weight * x
+                expected = expected + weight.reshape(batch).float() * float(step + 1)
+            return accumulated, torch.stack(logits_per_step, dim=1), expected.mean(), expected, steps
+
+        active = torch.ones(batch, device=x.device, dtype=torch.bool)
+        expected = torch.zeros(batch, device=x.device, dtype=torch.float32)
+        logits_per_step = []
+        executed = 0
+        for step in range(steps):
+            candidate = self._refine_once(x)
+            halt_logit = self.depth_controller(candidate.mean(dim=1))[:, step]
+            logits_per_step.append(halt_logit)
+            halt_now = torch.sigmoid(halt_logit) >= halt_threshold
+            if step == steps - 1:
+                halt_now = torch.ones_like(halt_now)
+            x = torch.where(active.view(batch, 1, 1), candidate, x)
+            expected = expected + active.to(torch.float32)
+            active = active & ~halt_now
+            executed = step + 1
+            if not bool(active.any()):
+                break
+        return x, torch.stack(logits_per_step, dim=1), None, expected, executed
 
 
 def _hybrid_config_fingerprint(config: HybridConfig) -> str:
@@ -448,6 +522,9 @@ class HybridOutput:
     prediction_residuals: Optional[Tensor] = None
     confidence_logits: Optional[Tensor] = None
     confidence_loss: Optional[Tensor] = None
+    ponder_loss: Optional[Tensor] = None
+    expected_refinement_steps: Optional[Tensor] = None
+    refinement_steps_executed: Optional[int] = None
     inference_state: Optional[HybridInferenceState] = None
 
 
@@ -535,7 +612,12 @@ class HybridSuperBrain10M(nn.Module):
             x, present = layer(x, old, use_cache, use_q5)
             if use_cache and present is not None:
                 new_cache.append(present)
-        x, depth_logits = self.refinement(x, reasoning_steps)
+        x, depth_logits, ponder_loss, expected_refinement_steps, refinement_steps_executed = self.refinement(
+            x,
+            reasoning_steps,
+            adaptive=c.adaptive_depth,
+            halt_threshold=c.adaptive_halt_threshold,
+        )
         next_anw_state = None
         anw_diagnostics = None
         retrieved_records = None
@@ -593,6 +675,8 @@ class HybridSuperBrain10M(nn.Module):
                 labels[:, 1:].contiguous().view(-1),
             )
             loss = language_loss
+            if ponder_loss is not None:
+                loss = loss + c.refinement_ponder_loss_weight * ponder_loss
             if prediction_residuals is not None:
                 # A residual at position t is only a supervised target when
                 # token t predicts a non-ignored label at t+1.
@@ -649,5 +733,8 @@ class HybridSuperBrain10M(nn.Module):
             prediction_residuals=prediction_residuals,
             confidence_logits=confidence_logits,
             confidence_loss=confidence_loss,
+            ponder_loss=ponder_loss,
+            expected_refinement_steps=expected_refinement_steps,
+            refinement_steps_executed=refinement_steps_executed,
             inference_state=next_inference_state,
         )
