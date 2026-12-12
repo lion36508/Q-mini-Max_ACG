@@ -4,10 +4,12 @@
 
 - [x] Identify Q-mini_QPR and Q-mini Max repositories.
 - [x] Preserve the old source repository.
-- [ ] Copy the active source snapshot to the migration branch.
-- [ ] Verify file inventory, sizes, install metadata and license.
-- [ ] Run the complete CI and record real results.
-- [ ] Resolve failures before treating the migrated code as stable.
+- [x] Copy the active source snapshot through the migration PR and merge it to `main`.
+- [x] Add the migration inventory, provenance, install metadata and license notes.
+- [x] Run the repository CI on the migrated code and continue to require green CI for implementation PRs.
+- [x] Resolve CI failures before merging; evidence is linked from the relevant pull requests and GitHub Actions runs.
+
+Migration evidence: [PR #1](https://github.com/lion36508/Q-mini-Max_ACG/pull/1).
 
 ## Stage 1 — EVO-Core 50M architecture freeze
 
@@ -99,11 +101,15 @@ The consciousness program and performance scorecard are documented in `docs/CONS
 - [x] Add shared-weight 1–4 step latent refinement and optional five-symbol STE ablation.
 - [x] Add causal, cache-equivalence, gradient, memory and ALU unit tests.
 - [x] Add Colab smoke-test notebook and reproducible latency benchmark.
-- [ ] Run the new prototype CI on GitHub.
-- [ ] Run the Colab notebook on a GPU and record the actual device/runtime metrics.
-- [ ] Compare against the attention-free QZ1 baseline at matched parameter count and task quality.
+- [x] Run the prototype CPU smoke workflow and repository CI on GitHub.
+- [x] Add optional single-model ANW sequence/workspace/episodic-memory fusion, per-session reset/save/load and chunk-resumable local KV cache.
+- [x] Add bounded latent updates, a separately reported predictive-residual auxiliary loss, and causal/gradient/memory integration tests.
+- [ ] Run the Colab notebook on a hosted GPU and record actual device/runtime metrics.
+- [ ] Compare against the attention-free QZ1 baseline at matched parameter count, data/token budget, compute and task quality.
 
-The 10M test-bed is an internal architecture experiment. It does not replace the 50M EVO-Core primary target.
+Evidence: [PR #2](https://github.com/lion36508/Q-mini-Max_ACG/pull/2), [PR #5](https://github.com/lion36508/Q-mini-Max_ACG/pull/5), [PR #6](https://github.com/lion36508/Q-mini-Max_ACG/pull/6), [PR #7](https://github.com/lion36508/Q-mini-Max_ACG/pull/7), [PR #8](https://github.com/lion36508/Q-mini-Max_ACG/pull/8); [CPU smoke workflow](https://github.com/lion36508/Q-mini-Max_ACG/actions/runs/48942341268); [repository CI](https://github.com/lion36508/Q-mini-Max_ACG/actions/runs/48942341283).
+
+The base model remains 10,144,645 parameters. ANW integration is opt-in and increases the instantiated model size; measure it from the actual config. This 10M GQA/SDPA experiment is separate from the attention-free QZ1/Q-Mini-LDL track and does not replace the intended EVO-Core 50M first integrated model. It is a test-bed, not a trained or quality-validated assistant.
 
 
 ## Updated final target — Q-mini Max 2B
