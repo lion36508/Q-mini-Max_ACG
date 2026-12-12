@@ -43,7 +43,7 @@ forward path; it does not introduce a second conversational agent.
 The model never invents an external sensor reading or executes an action by itself.
 The caller supplies `social_observations` as `[batch, actors, d_model]` embeddings
 with a stable actor-slot mapping, and may supply `predicted_outcome` plus
-`observed_outcome` as `[batch, d_model]` feedback. The social-belief path has a separate self-supervised next-observation/reconstruction objective, exposed as `social_prediction_loss` and weighted by `cognitive_social_loss_weight`; this learns to track supplied actor embeddings, not to infer private mental states. Fast-weight updates are committed
+`observed_outcome` as `[batch, d_model]` feedback. The social-belief path has a separate self-supervised next-observation/reconstruction objective, exposed as `social_prediction_loss` and weighted by `cognitive_social_loss_weight`; this learns to track supplied actor embeddings, not to infer private mental states. The training CLI reports counterfactual and social losses separately from language NLL/perplexity. Fast-weight updates are committed
 to the returned session state only after the current forward pass; the caller can
 retain a cloned pre-update state to roll them back. No terminal, robot, network or
 other actuator is invoked by this module. Actor slot ownership and session-state isolation remain the host application's responsibility.
