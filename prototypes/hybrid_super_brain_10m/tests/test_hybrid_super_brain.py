@@ -299,6 +299,19 @@ class TestHybridSuperBrain(unittest.TestCase):
             out.expected_refinement_steps, torch.full((1, 7), 3.0)
         ))
 
+    def test_adaptive_ponder_loss_ignores_padded_targets(self):
+        model = HybridSuperBrain10M(self._adaptive_config()).train()
+        ids = torch.randint(0, model.config.vocab_size, (2, 8))
+        labels = ids.clone()
+        labels[:, 4:] = -100
+        out = model(ids, labels=labels, reasoning_steps=3)
+        valid = labels[:, 1:] != -100
+        expected = (
+            out.expected_refinement_steps[:, :-1] * valid.to(out.expected_refinement_steps.dtype)
+        ).sum() / valid.sum()
+        self.assertTrue(torch.allclose(out.ponder_loss, expected))
+        self.assertTrue(torch.isfinite(out.loss))
+
     def test_adaptive_depth_is_causal_for_earlier_tokens(self):
         torch.manual_seed(109)
         model = HybridSuperBrain10M(self._adaptive_config()).eval()
