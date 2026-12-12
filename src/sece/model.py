@@ -12,6 +12,7 @@ from torch import Tensor,nn
 from .contracts import SECEState
 from .core.block import SECEBlock
 from .core.wave_field import WaveState
+from .core.emergency_attn import EmergencyAttentionState
 from .core.plasticity import ChunkedOrthogonalPlasticity
 from .reasoning.hamiltonian import RoutedHamiltonianAttractors
 from .reasoning.sheaf_energy import AnchoredSheafEnergy
@@ -163,18 +164,33 @@ class SECEOmegaEngine(nn.Module):
         session_weight=session_weight.to(device=x.device,dtype=torch.float32)
         pooled_layers=[]
         next_reals=[];next_imags=[]
+        next_attention_keys={};next_attention_values={}
         old_real,old_imag=state.workspace.wave_real,state.workspace.wave_imag
+        old_attention_keys=state.workspace.attention_keys
+        old_attention_values=state.workspace.attention_values
         for i,block in enumerate(self.blocks):
             previous=None
             if streaming and old_real is not None and old_imag is not None:
                 if old_real.shape[1]!=self.layers or old_imag.shape!=old_real.shape:
                     raise ValueError("saved recurrent state has incompatible layer shape")
                 previous=WaveState(old_real[:,i],old_imag[:,i])
-            if streaming and block.emergency_attention is not None and block.emergency_attention.enabled and float(block.emergency_attention.gate.detach())!=0.0:
-                raise RuntimeError("streaming with emergency attention needs a persisted KV cache; disable/detach the bridge for this path")
-            x,next_state=block(x,previous,streaming=streaming,fast_weight=session_weight)
+            attention_state=None
+            layer_id=str(i)
+            if streaming and block.emergency_attention is not None:
+                previous_keys=old_attention_keys.get(layer_id)
+                previous_values=old_attention_values.get(layer_id)
+                if (previous_keys is None)!=(previous_values is None):
+                    raise ValueError("saved GQA cache is missing its matching key or value tensor")
+                if previous_keys is not None:
+                    attention_state=EmergencyAttentionState(previous_keys,previous_values)
+            x,next_state,next_attention_state=block(
+                x,previous,streaming=streaming,fast_weight=session_weight,
+                attention_state=attention_state,return_attention_state=True)
             if streaming:
                 next_reals.append(next_state.real);next_imags.append(next_state.imag)
+                if next_attention_state is not None:
+                    next_attention_keys[layer_id]=next_attention_state.keys
+                    next_attention_values[layer_id]=next_attention_state.values
             if not block.use_cognitive_fusion:
                 old_steps=state.workspace.neuromodulators.get("think_steps")
                 if think_steps is not None:
@@ -189,8 +205,12 @@ class SECEOmegaEngine(nn.Module):
         if streaming:
             state.workspace.wave_real=torch.stack(next_reals,dim=1)
             state.workspace.wave_imag=torch.stack(next_imags,dim=1)
+            state.workspace.attention_keys=next_attention_keys
+            state.workspace.attention_values=next_attention_values
         else:
             state.workspace.wave_real=None;state.workspace.wave_imag=None
+            state.workspace.attention_keys={}
+            state.workspace.attention_values={}
 
         memory=self.fast_memory(x.reshape(-1,self.d_model),session_weight).reshape_as(x)
         state.workspace.fast_weights=session_weight.detach()

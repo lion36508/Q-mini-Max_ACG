@@ -3,7 +3,6 @@ from __future__ import annotations
 from dataclasses import dataclass,field
 from typing import Any,Dict,List,Optional
 import copy
-import math
 import torch
 from torch import Tensor
 
@@ -33,6 +32,8 @@ class WorkspaceState:
     attention_schema:Optional[Tensor]=None
     free_energy:Optional[Tensor]=None
     valence:Optional[Tensor]=None
+    attention_keys:Dict[str,Tensor]=field(default_factory=dict)
+    attention_values:Dict[str,Tensor]=field(default_factory=dict)
     landmark_vault:Any=None
     hawkes_memory:Any=None
     neuromodulators:Dict[str,Tensor]=field(default_factory=dict)
@@ -48,6 +49,7 @@ class WorkspaceState:
 
     def reset_episode(self,*,keep_fast_weights:bool=True,keep_episodic:bool=True)->None:
         self.wave_real=None;self.wave_imag=None;self.self_state=None
+        self.attention_keys={};self.attention_values={}
         self.anw_workspace=None;self.attention_schema=None;self.free_energy=None;self.valence=None
         self.homeostasis=None;self.neuromodulators={};self.user_belief={};self.step=0
         if not keep_fast_weights:
@@ -59,9 +61,9 @@ class WorkspaceState:
 
 @dataclass
 class SECEState:
-    FORMAT_VERSION=1
+    FORMAT_VERSION=2
     workspace:WorkspaceState=field(default_factory=WorkspaceState)
-    schema_version:int=1
+    schema_version:int=2
     session_id:Optional[str]=None
 
     def clone(self)->"SECEState":
@@ -71,11 +73,7 @@ class SECEState:
         self.workspace.reset_episode(**kwargs)
 
     def state_dict(self)->dict:
-        """Return versioned CPU-only session data for trusted local checkpointing.
-
-        The returned dictionary contains exact payload bytes. Serialize it with
-        a trusted storage format; do not load untrusted pickle files.
-        """
+        """Return versioned CPU-only state for trusted local checkpointing."""
         data={}
         for name in self.workspace.__dataclass_fields__:
             value=getattr(self.workspace,name)
@@ -90,14 +88,29 @@ class SECEState:
 
     @classmethod
     def from_state_dict(cls,payload:dict)->"SECEState":
-        if not isinstance(payload,dict) or payload.get("format_version")!=cls.FORMAT_VERSION:
+        if not isinstance(payload,dict):
+            raise TypeError("session state must be a dictionary")
+        version=payload.get("format_version")
+        if version not in (1,cls.FORMAT_VERSION):
             raise ValueError("unsupported SECE session state format")
         schema_version=int(payload.get("schema_version",0))
-        if schema_version<=0: raise ValueError("invalid SECE schema version")
+        if schema_version not in (1,2):
+            raise ValueError("invalid SECE schema version")
+        if version==1 and schema_version!=1:
+            raise ValueError("format version 1 requires schema version 1")
+        if version==cls.FORMAT_VERSION and schema_version!=2:
+            raise ValueError("format version 2 requires schema version 2")
         raw=payload.get("workspace")
-        if not isinstance(raw,dict): raise TypeError("workspace state must be a dictionary")
+        if not isinstance(raw,dict):
+            raise TypeError("workspace state must be a dictionary")
         expected=set(WorkspaceState.__dataclass_fields__)
-        if set(raw)!=expected:
+        legacy_expected=expected-{"attention_keys","attention_values"}
+        if version==1:
+            if set(raw)!=legacy_expected:
+                missing=sorted(legacy_expected-set(raw));extra=sorted(set(raw)-legacy_expected)
+                raise ValueError(f"legacy workspace schema mismatch; missing={missing}, extra={extra}")
+            raw={**raw,"attention_keys":{},"attention_values":{}}
+        elif set(raw)!=expected:
             missing=sorted(expected-set(raw));extra=sorted(set(raw)-expected)
             raise ValueError(f"workspace schema mismatch; missing={missing}, extra={extra}")
         values={}
@@ -113,6 +126,21 @@ class SECEState:
         step=values.get("step")
         if isinstance(step,bool) or not isinstance(step,int) or step<0:
             raise ValueError("workspace step must be a non-negative integer")
+        for name in ("attention_keys","attention_values"):
+            cache=values[name]
+            if not isinstance(cache,dict):
+                raise TypeError(f"{name} must be a dictionary")
+            if any(not isinstance(key,str) or not isinstance(value,Tensor) for key,value in cache.items()):
+                raise TypeError(f"{name} keys must be strings and values must be tensors")
+        if set(values["attention_keys"])!=set(values["attention_values"]):
+            raise ValueError("attention key/value cache layer IDs must match")
+        for layer in values["attention_keys"]:
+            key_tensor=values["attention_keys"][layer]
+            value_tensor=values["attention_values"][layer]
+            if key_tensor.ndim!=4 or value_tensor.shape!=key_tensor.shape:
+                raise ValueError("attention key/value cache tensors must have identical rank-4 shapes")
+            if not bool(torch.isfinite(key_tensor).all() and torch.isfinite(value_tensor).all()):
+                raise ValueError("attention cache contains non-finite values")
         state=cls(workspace=WorkspaceState(**values),schema_version=schema_version,
                   session_id=payload.get("session_id"))
         if state.session_id is not None and not isinstance(state.session_id,str):

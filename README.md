@@ -246,3 +246,8 @@ The model exposes deterministic rational arithmetic, exact finite-difference rul
 ### Emergency bridge is grouped-query attention
 
 The detachable emergency bridge now uses a 4:1 query-to-key/value head ratio (16 Q heads / 4 KV heads at (d=2048)), a causal sliding window, and a persistent homotopy alpha buffer. The alpha control is not counted as a trainable parameter, so the q/k/v/o matrix count matches the flagship ledger. Streaming mode still requires a persisted KV cache; it refuses to use an enabled bridge without one.
+
+
+### Streaming GQA cache and session migration
+
+The emergency GQA bridge now has an incremental streaming API. The model stores only the compact KV-head cache per bridge layer in `SECEState` (bounded to the last window minus one positions), carries it across chunks, and persists it through atomic session save/resume. Session-state format v2 adds these cache maps and migrates format-v1 checkpoints by initializing empty caches.

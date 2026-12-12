@@ -5,7 +5,7 @@ from torch import Tensor,nn
 import torch.nn.functional as F
 from .wave_field import DualFormWaveField,WaveState
 from .clifford_mix import CliffordMix
-from .emergency_attn import EmergencyAttention
+from .emergency_attn import EmergencyAttention,EmergencyAttentionState
 
 class FourStreamSinkhorn(nn.Module):
     """Four-stream doubly-stochastic mixing over a fixed four-lane workspace."""
@@ -45,7 +45,8 @@ class SECEBlock(nn.Module):
             window=emergency_window) if use_emergency_attention else None)
 
     def forward(self,x:Tensor,state:WaveState|None=None,*,streaming:bool=False,
-                fast_weight:Tensor|None=None):
+                fast_weight:Tensor|None=None,attention_state:EmergencyAttentionState|None=None,
+                return_attention_state:bool=False):
         if streaming:
             wave,next_state=self.wave.forward_recurrent(x,state)
         else:
@@ -62,6 +63,12 @@ class SECEBlock(nn.Module):
             keys=self.plasticity_key(y)
             retrieved=F.linear(keys,fast_weight.to(device=keys.device,dtype=keys.dtype))
             y=y+torch.tanh(self.plasticity_gate)*self.plasticity_value(retrieved)
+        next_attention_state=None
         if self.emergency_attention is not None:
-            y=self.emergency_attention(y)
+            if streaming:
+                y,next_attention_state=self.emergency_attention.forward_streaming(y,attention_state)
+            else:
+                y=self.emergency_attention(y)
+        if return_attention_state:
+            return y,next_state,next_attention_state
         return y,next_state
