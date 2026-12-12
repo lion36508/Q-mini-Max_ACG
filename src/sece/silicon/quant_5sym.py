@@ -84,12 +84,17 @@ class FiveSymbolLinear(nn.Linear):
     def __init__(self,in_features:int,out_features:int,bias:bool=True,*,group_size:int=64,
                  device=None,dtype=None):
         super().__init__(in_features,out_features,bias=bias,device=device,dtype=dtype)
-        if group_size<=0: raise ValueError("group_size must be positive")
+        if isinstance(group_size,bool) or not isinstance(group_size,int) or group_size<=0 or group_size%2:
+            raise ValueError("pair-LUT group_size must be a positive even integer")
         self.group_size=int(group_size)
         self.quantization_enabled=False
         self.quantization_step=0
         self.quantization_total_steps=1
         self.anneal_fraction=0.1
+        self.register_buffer("lut_codes",torch.empty((0,),dtype=torch.uint8),persistent=True)
+        self.register_buffer("lut_scales",torch.empty((0,),dtype=torch.float32),persistent=True)
+        self.register_buffer("lut_metadata",torch.empty((0,),dtype=torch.int64),persistent=True)
+        self.pair_lut_enabled=False
     def set_quantization_schedule(self,step:int,total_steps:int,*,enabled:bool=True,
                                   anneal_fraction:float=0.1)->None:
         if step<0 or total_steps<=0: raise ValueError("invalid quantization step schedule")
@@ -98,7 +103,77 @@ class FiveSymbolLinear(nn.Linear):
         self.quantization_total_steps=int(total_steps)
         self.quantization_enabled=bool(enabled)
         self.anneal_fraction=float(anneal_fraction)
+    @torch.no_grad()
+    def prepare_pair_lut(self)->dict:
+        """Freeze the current five-symbol approximation into a pair-LUT export.
+
+        The cache stores one code per weight and one FP32 scale per output-row
+        group. Input rows are zero-padded to a multiple of group_size at runtime.
+        This is a portable correctness reference, not a fused T-MAC kernel.
+        """
+        if self.training:
+            raise RuntimeError("call eval() before preparing pair-LUT inference weights")
+        if self.weight.numel()==0 or not bool(torch.isfinite(self.weight).all()):
+            raise ValueError("Linear weights must be finite and non-empty")
+        padded_features=((self.in_features+self.group_size-1)//self.group_size)*self.group_size
+        padded_weight=F.pad(self.weight.detach(),(0,padded_features-self.in_features))
+        quantized=branchless_five_symbol_quantize(padded_weight,self.group_size)
+        groups=padded_features//self.group_size
+        self.lut_codes=quantized.codes.reshape(self.out_features,padded_features).to(torch.uint8)
+        self.lut_scales=quantized.scales.reshape(self.out_features,groups).to(torch.float32)
+        self.lut_metadata=torch.tensor([self.group_size,padded_features],device=self.weight.device,dtype=torch.int64)
+        self.pair_lut_enabled=True
+        return {"in_features":self.in_features,"padded_in_features":padded_features,
+                "out_features":self.out_features,"group_size":self.group_size,
+                "weight_codes":int(self.lut_codes.numel()),
+                "scale_count":int(self.lut_scales.numel()),
+                "attraction_loss":float(quantized.attraction_loss)}
+
+    def set_pair_lut_enabled(self,enabled:bool=True)->None:
+        if enabled and (self.lut_codes.numel()==0 or self.lut_scales.numel()==0):
+            raise RuntimeError("prepare_pair_lut() must run before enabling pair-LUT inference")
+        self.pair_lut_enabled=bool(enabled)
+
+    def forward_pair_lut(self,input:Tensor)->Tensor:
+        """Run integer activation × pair-LUT reference for arbitrary leading dims."""
+        if self.training:
+            raise RuntimeError("pair-LUT inference is evaluation-only")
+        if input.shape[-1]!=self.in_features or not input.is_floating_point():
+            raise ValueError("input must be floating-point with the Linear input width")
+        if self.lut_codes.numel()==0 or self.lut_scales.numel()==0 or self.lut_metadata.numel()!=2:
+            raise RuntimeError("prepare_pair_lut() must run before pair-LUT inference")
+        stored_group_size,padded_features=(int(v) for v in self.lut_metadata.tolist())
+        if stored_group_size!=self.group_size:
+            raise RuntimeError("loaded pair-LUT group_size does not match this Linear configuration")
+        if (padded_features<self.in_features or padded_features%self.group_size or
+            self.lut_codes.shape!=(self.out_features,padded_features) or
+            self.lut_scales.shape!=(self.out_features,padded_features//self.group_size)):
+            raise RuntimeError("loaded pair-LUT tensor shapes are inconsistent")
+        from .lut_kernel import quantize_activations,lut_linear
+        flat=input.reshape(-1,self.in_features)
+        quantized_input,input_scale=quantize_activations(flat)
+        if padded_features>self.in_features:
+            quantized_input=F.pad(quantized_input,(0,padded_features-self.in_features))
+        output=lut_linear(quantized_input,self.lut_codes,self.lut_scales,input_scale,
+                          group_size=self.group_size,bias=self.bias)
+        return output.reshape(*input.shape[:-1],self.out_features).to(dtype=input.dtype)
+
+    def _load_from_state_dict(self,state_dict,prefix,local_metadata,strict,
+                              missing_keys,unexpected_keys,error_msgs):
+        # Prepared LUT buffers depend on the input width/group size. Resize
+        # constructor-empty buffers before PyTorch performs strict state copy.
+        for name in ("lut_codes","lut_scales","lut_metadata"):
+            key=prefix+name
+            if key in state_dict:
+                setattr(self,name,torch.empty_like(state_dict[key],device=self.weight.device))
+        super()._load_from_state_dict(state_dict,prefix,local_metadata,strict,
+                                      missing_keys,unexpected_keys,error_msgs)
+        self.pair_lut_enabled=(self.lut_codes.numel()>0 and self.lut_scales.numel()>0
+                               and self.lut_metadata.numel()==2)
+
     def forward(self,input:Tensor)->Tensor:
+        if self.pair_lut_enabled:
+            return self.forward_pair_lut(input)
         if not self.quantization_enabled:
             return F.linear(input,self.weight,self.bias)
         quantized=annealed_five_symbol_quantize(

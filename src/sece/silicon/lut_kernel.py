@@ -10,13 +10,20 @@ from .quant_5sym import CODEBOOK_INTEGER_HALVES
 
 def quantize_activations(x:Tensor,qmax:int=127):
     if not x.is_floating_point() or x.ndim!=2: raise ValueError("x must be floating [batch,features]")
-    if qmax<=0: raise ValueError("qmax must be positive")
+    if isinstance(qmax,bool) or not isinstance(qmax,int) or qmax<=0:
+        raise ValueError("qmax must be a positive integer")
+    if not bool(torch.isfinite(x).all()):
+        raise ValueError("x contains NaN or infinity")
     scale=x.detach().abs().amax(-1,keepdim=True).clamp_min(1e-8)/qmax
     return torch.round(x/scale).clamp(-qmax,qmax).to(torch.int32),scale.squeeze(-1)
 
 def lut_linear(x_int:Tensor,weight_codes:Tensor,weight_scales:Tensor,x_scale:Tensor,
                group_size:int=64,bias:Tensor|None=None)->Tensor:
     if x_int.ndim!=2 or weight_codes.ndim!=2: raise ValueError("x_int and weight_codes must be rank-2")
+    if x_int.dtype not in (torch.int8,torch.int16,torch.int32,torch.int64):
+        raise TypeError("x_int must use an integer dtype")
+    if weight_codes.dtype not in (torch.uint8,torch.int8,torch.int16,torch.int32,torch.int64):
+        raise TypeError("weight_codes must use an integer dtype")
     batch,in_features=x_int.shape
     out_features,in2=weight_codes.shape
     if in2!=in_features or group_size<=0 or group_size%2 or in_features%group_size:
@@ -26,6 +33,12 @@ def lut_linear(x_int:Tensor,weight_codes:Tensor,weight_scales:Tensor,x_scale:Ten
         raise ValueError("weight_scales must contain out*groups values")
     if x_scale.numel()!=batch: raise ValueError("x_scale must contain one scale per batch row")
     if bool(((weight_codes<0)|(weight_codes>4)).any()): raise ValueError("weight codes must be in [0,4]")
+    if (not weight_scales.is_floating_point() or not x_scale.is_floating_point() or
+        not bool(torch.isfinite(weight_scales).all() and torch.isfinite(x_scale).all()) or
+        bool((weight_scales<=0).any()) or bool((x_scale<=0).any())):
+        raise ValueError("activation and weight scales must be finite positive floating-point tensors")
+    if bias is not None and (bias.shape!=(out_features,) or not bool(torch.isfinite(bias).all())):
+        raise ValueError("bias must be a finite vector with one value per output feature")
     device=x_int.device
     code=torch.tensor(CODEBOOK_INTEGER_HALVES,dtype=torch.int32,device=device)
     ap=x_int.to(torch.int32).reshape(batch,groups,group_size//2,2)

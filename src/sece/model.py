@@ -31,7 +31,8 @@ from .workspace.hawkes_memory import PowerLawHawkesMemory,MemoryEvent
 from .workspace.homeostasis import ou_time_jump
 from .workspace.world_curiosity import PredictiveWorldModel
 from .workspace.tom_friend import update_hypothesis_beliefs
-from .silicon.quant_5sym import convert_to_five_symbol_linears,set_five_symbol_schedule
+from .silicon.quant_5sym import (FiveSymbolLinear,convert_to_five_symbol_linears,
+                                 set_five_symbol_schedule)
 
 @dataclass
 class SECEOutput:
@@ -132,6 +133,39 @@ class SECEOmegaEngine(nn.Module):
         """Apply the same soft-to-hard five-symbol schedule to all Linear leaves."""
         return set_five_symbol_schedule(self,step,total_steps,enabled=enabled,
                                          anneal_fraction=anneal_fraction)
+
+    @torch.no_grad()
+    def prepare_pair_lut_inference(self)->dict:
+        """Export every quantized Linear to the portable integer pair-LUT path.
+
+        Call model.eval() first. This prepares all forward-called Linear modules;
+        custom fused T-MAC kernels are not implied by this CPU/PyTorch reference.
+        """
+        if self.training:
+            raise RuntimeError("call eval() before preparing pair-LUT inference")
+        reports=[]
+        for module in self.modules():
+            if isinstance(module,FiveSymbolLinear):
+                reports.append(module.prepare_pair_lut())
+        if not reports:
+            raise RuntimeError("the model contains no FiveSymbolLinear modules")
+        return {
+            "linear_modules":len(reports),
+            "weight_codes":sum(report["weight_codes"] for report in reports),
+            "scale_count":sum(report["scale_count"] for report in reports),
+            "pair_lut_reference":"portable PyTorch integer pair-LUT",
+            "custom_tmac_kernel":False,
+        }
+
+    @torch.no_grad()
+    def set_pair_lut_inference(self,enabled:bool=True)->int:
+        """Switch prepared FiveSymbolLinear layers to/from the pair-LUT reference."""
+        count=0
+        for module in self.modules():
+            if isinstance(module,FiveSymbolLinear):
+                module.set_pair_lut_enabled(enabled)
+                count+=1
+        return count
 
     def forward(self,byte_ids:Tensor,state:SECEState|None=None,*,streaming:bool=False,
                 think_steps:int|None=None,glyph_pixels:Tensor|None=None,

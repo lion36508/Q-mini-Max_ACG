@@ -87,7 +87,7 @@ Codebook:
 \gamma_g=\sqrt{\frac{1}{|g|}\sum_{i\in g}w_i^2+\epsilon}.
 ]
 
-After normalization (z_i=w_i/\gamma_g), nearest-code boundaries are (-1,-0.25,0.25,1). The vectorized threshold quantizer removes the five-way distance temporary. The executable small model wraps its forward-called Linear leaves in `FiveSymbolLinear`; the Stage-1 trainer anneals the full-precision/quantized blend over the first 10% of steps. The identity STE is a gradient surrogate, not integer inference. The archive and pair-LUT paths remain separate export/inference references.
+After normalization (z_i=w_i/\gamma_g), nearest-code boundaries are (-1,-0.25,0.25,1). The vectorized threshold quantizer removes the five-way distance temporary. The executable small model wraps its forward-called Linear leaves in `FiveSymbolLinear`; the Stage-1 trainer anneals the full-precision/quantized blend over the first 10% of steps. The identity STE is a gradient surrogate, not integer inference. After training, each `FiveSymbolLinear` can prepare a portable pair-LUT inference representation: row-aligned codes, FP32 scales and padded activation rows. The cache is persisted in the module state-dict. The pair-LUT remains a correctness-oriented PyTorch reference with floating-point scaling, not a fused T-MAC kernel.
 
 Eleven base-5 symbols satisfy (5^{11}<2^{26}), so they fit in one 26-bit block. The `SE5B-v1` serializer packs a continuous 26-bit stream and stores the symbol count in its header. Group scales and metadata are separate and must be added to any complete checkpoint-size claim.
 

@@ -256,3 +256,6 @@ The emergency GQA bridge now has an incremental streaming API. The model stores 
 ### Replay memory and sleep rollback
 
 `SECEOmegaEngine.remember_replay(...)` appends bounded, SHA-256-protected experience records to a caller-owned session. `verified_replay_records(...)` returns only valid records. The v3 session checkpoint saves replay data together with GQA caches and landmark/Hawkes memory; v1/v2 session schemas migrate to v3 with an empty replay buffer. Sleep/consolidation updates remain caller-supplied and are committed only when the anchor metric stays within tolerance.
+
+
+Pair-LUT caches are stored as persistent buffers in the module state-dict. Loading a prepared export into a fresh `FiveSymbolLinear` resizes the buffers before strict state restoration and checks the saved group-size/feature metadata before inference.

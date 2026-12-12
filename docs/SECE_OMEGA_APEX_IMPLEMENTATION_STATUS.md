@@ -51,7 +51,7 @@
 - tests/test_sece_sleep_replay_integration.py: bounded replay, checksum rejection, isolation, session save/resume, reset policy and v2 migration.
 - tests/test_sece_session_persistence.py: on-disk round-trip of exact memories and GQA streaming cache.
 - tests/test_sece_gqa_bridge.py: 16:4 GQA shapes, parameter-ledger consistency, causal masking and homotopy detach.
-- tests/test_sece_quantized_linear.py: full-to-hard annealing, partial-group RMS scale, STE gradient and recursive Linear conversion.
+- tests/test_sece_quantized_linear.py: full-to-hard annealing, partial-group RMS scale, STE gradient, recursive Linear conversion, pair-LUT output parity and export-state restoration.
 - tests/test_sece_training_runner.py: tiny CPU train/save/resume integration test with data hash checks.
 
 ## Honest remaining gaps
