@@ -108,6 +108,28 @@ class TestHybridSuperBrain(unittest.TestCase):
             self.assertTrue(torch.isfinite(parameter.grad).all())
         self.assertGreater(float(model.parameter_count()), 0)
 
+    def test_model_exposes_explicit_cognitive_rest_ticks(self):
+        model = HybridSuperBrain10M(self._cognitive_config()).eval()
+        ids = torch.randint(0, model.config.vocab_size, (1, 2))
+        state = model.cognitive.initial_state(
+            1, device=torch.device("cpu"), dtype=torch.float32
+        )
+        state.homeostasis[:, 0] = 0.2
+
+        with torch.inference_mode():
+            output = model(
+                ids, cognitive_state=state, cognitive_rest_ticks=100
+            )
+
+        # 100 rest ticks replenish 0.01; two input tokens consume 0.0002.
+        self.assertAlmostEqual(
+            float(output.cognitive_state.homeostasis[0, 0]), 0.2098, places=6
+        )
+
+        disabled = HybridSuperBrain10M(self._integrated_config())
+        with self.assertRaisesRegex(ValueError, "enable_cognitive_stack"):
+            disabled(ids, cognitive_rest_ticks=1)
+
     def test_integrated_social_observation_cannot_change_earlier_logits(self):
         torch.manual_seed(803)
         model = HybridSuperBrain10M(self._cognitive_config()).eval()
