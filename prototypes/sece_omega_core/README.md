@@ -41,3 +41,15 @@ This prototype does **not** establish a 35M model, 10 MB inference footprint, in
 - Profile custom packed 5-symbol kernels; do not infer speed or energy from storage bit-rate.
 - Measure quality/latency/memory/energy trade-offs against matched transformer and recurrent baselines.
 - Validate XLA/TPU semantics and numerical behavior before advertising TPU support.
+
+
+## SECE-Ω 2.02B architecture verification
+
+The 2.02B parameter budget and math checks are implemented in \`verify_sece_2b_math.py\`. This tool computes the exact component budget from \`sece_omega_2b_config.json\`, builds a zero-storage PyTorch meta skeleton, validates the detachable-attention parameter delta, checks scalar BIBO / continuous Lyapunov / CFL / Cholesky / null-space equations, estimates Base-5 payload plus scale metadata, and can run a real scaled forward/backward smoke test.
+
+\`\`\`bash
+python -m unittest discover -s tests -v
+python verify_sece_2b_math.py --device cpu --scaled-backward --seq-len 128 --d-model 64 --output verification_report.json
+\`\`\`
+
+For Colab width-0.25 testing (\`d_model=512\`), open \`SECE_Omega_2B_Math_Verification.ipynb\` and select a T4 GPU runtime. The meta skeleton verifies shapes only; the scaled run uses the existing compact reference core, not all 24 production layers. See \`SECE_OMEGA_2B_MATH_VERIFICATION.md\` for assumptions and memory estimates.
