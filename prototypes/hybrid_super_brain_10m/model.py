@@ -677,11 +677,18 @@ class HybridSuperBrain10M(nn.Module):
         social_actor_mask: Optional[Tensor] = None,
         predicted_outcome: Optional[Tensor] = None,
         observed_outcome: Optional[Tensor] = None,
+        cognitive_rest_ticks: int = 0,
     ) -> HybridOutput:
         if input_ids.ndim != 2 or input_ids.dtype not in (torch.int32, torch.int64):
             raise ValueError("input_ids must be an integer tensor with shape [batch, time]")
         if input_ids.numel() == 0:
             raise ValueError("input_ids cannot be empty")
+        if (
+            not isinstance(cognitive_rest_ticks, int)
+            or isinstance(cognitive_rest_ticks, bool)
+            or not 0 <= cognitive_rest_ticks <= 1_000_000
+        ):
+            raise ValueError("cognitive_rest_ticks must be an integer in [0, 1000000]")
         c = self.config
         if inference_state is not None:
             if not use_cache:
@@ -789,6 +796,7 @@ class HybridSuperBrain10M(nn.Module):
                 observed_outcome=observed_outcome,
                 valid_next_token_mask=valid_cognitive_targets,
                 reasoning_ticks=reasoning_steps,
+                rest_ticks=cognitive_rest_ticks,
             )
             social_prediction_loss = cognitive_diagnostics.social_prediction_loss
             loss_terms = []
@@ -801,7 +809,7 @@ class HybridSuperBrain10M(nn.Module):
         elif any(value is not None for value in (
             cognitive_state, coherence_conflict, social_observations,
             social_actor_mask, predicted_outcome, observed_outcome,
-        )):
+        )) or cognitive_rest_ticks != 0:
             raise ValueError(
                 "cognitive inputs require HybridConfig.enable_cognitive_stack=True"
             )
