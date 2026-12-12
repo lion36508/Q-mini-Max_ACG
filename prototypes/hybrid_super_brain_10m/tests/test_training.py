@@ -426,6 +426,49 @@ class TestReproducibleTraining(unittest.TestCase):
         self.assertTrue(math.isfinite(validation["expected_refinement_steps"]))
         self.assertLessEqual(validation["refinement_steps_executed_max"], 3)
 
+    def test_functional_cognition_trainer_updates_counterfactual_stack_and_logs_loss(self):
+        base = self.config()
+        model_config = HybridConfig(
+            **{
+                **base.__dict__,
+                "enable_anw": True,
+                "anw_local_window": 4,
+                "anw_workspace_slots": 2,
+                "anw_specialists": 3,
+                "anw_specialist_top_k": 2,
+                "anw_max_reasoning_ticks": 2,
+                "enable_cognitive_stack": True,
+                "cognitive_max_events": 8,
+                "cognitive_max_actors": 2,
+                "cognitive_fast_rank": 2,
+                "cognitive_branches": 3,
+                "cognitive_loss_weight": 0.05,
+                "cognitive_social_loss_weight": 0.05,
+            }
+        )
+        training_config = TrainingConfig(
+            max_steps=3, batch_size=2, block_size=8, grad_accum_steps=1,
+            learning_rate=1e-3, warmup_steps=1, reasoning_steps=2,
+            precision="none", seed=89, eval_every=0, save_every=0,
+        )
+        torch.manual_seed(89)
+        model = HybridSuperBrain10M(model_config)
+        trainer = PrototypeTrainer(
+            model, training_config, device="cpu",
+            manifest_sha256=self.manifest.manifest_sha256,
+            tokenizer_sha256=self.tokenizer_hash,
+        )
+        batcher = StatefulBatcher(self.train, batch_size=2, seed=89)
+        before = model.cognitive.branch_transition[0].weight.detach().clone()
+        metrics = trainer.train_step(batcher)
+        after = model.cognitive.branch_transition[0].weight.detach()
+        self.assertTrue(metrics["optimizer_step_applied"])
+        self.assertGreater(metrics["cognitive_loss"], 0.0)
+        self.assertGreater(float((after - before).abs().sum()), 0.0)
+        validation = trainer.evaluate(self.validation, batch_size=2)
+        self.assertIn("validation_cognitive_loss", validation)
+        self.assertTrue(math.isfinite(validation["validation_cognitive_loss"]))
+
     def test_checkpoint_rejects_manifest_or_model_config_mismatch(self):
         torch.manual_seed(4)
         model = HybridSuperBrain10M(self.config())
