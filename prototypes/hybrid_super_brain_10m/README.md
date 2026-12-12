@@ -68,6 +68,31 @@ with torch.inference_mode():
 
 The bundle schema is versioned and checks the model configuration, cache layer/head/sequence shapes, finite tensor values, batch consistency and ANW token/tick state. Use only the exact same model weights/checkpoint with which the state was created: the current fingerprint checks configuration, not the model tensor bytes. Episodic memory records are stored separately and are not included in this inference-state file. Treat session bundles as private because they contain internal activations and cached context.
 
+## Unified inference state save/resume
+
+When calling the language model with `use_cache=True`, `HybridOutput.inference_state` bundles the GQA layer caches and (when enabled) the ANW workspace/self-state/rolling local-attention cache. Save and restore the bundle as one unit:
+
+~~~python
+from model import HybridConfig, HybridSuperBrain10M, HybridInferenceState
+
+config = HybridConfig(enable_anw=True)
+model = HybridSuperBrain10M(config).eval()
+
+with torch.inference_mode():
+    prefix = model(prefix_token_ids, use_cache=True)
+    prefix.inference_state.save("session-state.pt", config=config)
+
+restored = HybridInferenceState.load("session-state.pt", config=config)
+with torch.inference_mode():
+    continuation = model(
+        next_token_ids,
+        inference_state=restored,
+        use_cache=True,
+    )
+~~~
+
+The bundle schema is versioned and checks the model configuration, cache layer/head/sequence shapes, finite tensor values, batch consistency and ANW token/tick state. Use only the exact same model weights/checkpoint with which the state was created: the current fingerprint checks configuration, not the model tensor bytes. Episodic memory records are stored separately and are not included in this inference-state file. Treat session bundles as private because they contain internal activations and cached context.
+
 ## Run
 
 Python 3.10+ and PyTorch:
@@ -88,6 +113,7 @@ Colab notebooks: [CPU/GPU smoke test](colab/Hybrid-Super-Brain-10M-Smoke-Test.ip
 - The sliding-window ANW kernel avoids a dense T×T score matrix, but it is an unfused correctness reference with O(B·H·T·W·D_head) temporary activation storage. It is not claimed to be faster than FlashAttention/FlexAttention. Its rolling cache only preserves the local attention window; it is not an unlimited long-term context store.
 - Episodic retrieval scans a hard-capped vector bank in O(M·d); this is bounded search, not a sublinear ANN index.
 - The current sequence-to-memory adapter queries the capped index synchronously on CPU; accelerator-scale retrieval needs a separately profiled device-resident or ANN index.
+- The unified inference-state bundle validates model configuration and cache shapes, but does not hash the full model tensor weights. Resume it only with the exact same model checkpoint; persistent episodic records remain a separate file.
 - The unified inference-state bundle validates model configuration and cache shapes, but does not hash the full model tensor weights. Resume it only with the exact same model checkpoint; persistent episodic records remain a separate file.
 - Confidence abstains until a trained confidence head is calibrated on held-out correctness labels and evidence is present. Calibration alone does not prove an answer true.
 - The ANW residual objective is a one-step workspace prediction-error proxy, not a complete variational free-energy objective. Its usefulness must be demonstrated by ablations and held-out task metrics; the confidence head also requires training and separate calibration.
