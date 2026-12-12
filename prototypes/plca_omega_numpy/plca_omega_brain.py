@@ -475,6 +475,49 @@ class IntrinsicCuriosity:
                 "reason": "highest_novelty_candidate"}
 
 
+class AttentionSchema:
+    """Bounded focus self-monitor with capped local-minimum escape."""
+    def __init__(self, width: int, *, threshold: float = 0.85, max_escapes: int = 2, seed: int = 31) -> None:
+        if width <= 0 or not 0.0 <= threshold <= 1.0 or max_escapes < 0:
+            raise ValueError("invalid attention-schema settings")
+        self.width = int(width)
+        self.threshold = float(threshold)
+        self.max_escapes = int(max_escapes)
+        self.focus = np.zeros(width, dtype=np.float32)
+        self.previous_position: np.ndarray | None = None
+        self.escapes = 0
+        self.rng = np.random.default_rng(seed)
+
+    def steer(self, query: np.ndarray, gain: float = 0.15) -> np.ndarray:
+        q = _finite_vector("attention query", query, self.width)
+        if not math.isfinite(gain) or gain < 0:
+            raise ValueError("gain must be finite and non-negative")
+        return np.clip(q + gain * self.focus, -6.0, 6.0).astype(np.float32)
+
+    def update(self, position: np.ndarray, target: np.ndarray, residual: float) -> bool:
+        z = _finite_vector("attention position", position, self.width)
+        t = _finite_vector("attention target", target, self.width)
+        if not math.isfinite(residual) or residual < 0:
+            raise ValueError("residual must be finite and non-negative")
+        has_previous = self.previous_position is not None
+        movement_sq = (float(np.sum((z - self.previous_position) ** 2))
+                       if has_previous else math.inf)
+        self.focus = np.clip(0.9 * self.focus + 0.1 * t, -3.0, 3.0).astype(np.float32)
+        self.previous_position = z.copy()
+        stagnation = math.exp(-movement_sq / 0.08) * min(1.0, residual)
+        if has_previous and stagnation > self.threshold and self.escapes < self.max_escapes:
+            kick = self.rng.normal(0.0, 1.0, size=self.width).astype(np.float32)
+            focus_norm = float(np.linalg.norm(self.focus))
+            if focus_norm > 1e-8:
+                unit_focus = self.focus / focus_norm
+                kick -= float(np.dot(kick, unit_focus)) * unit_focus
+            kick /= np.linalg.norm(kick) + 1e-8
+            self.focus = np.clip(self.focus + 0.15 * kick, -3.0, 3.0).astype(np.float32)
+            self.escapes += 1
+            return True
+        return False
+
+
 def damped_verlet_step(
     position: np.ndarray,
     momentum: np.ndarray,
@@ -577,6 +620,8 @@ class PLCAOmegaBrain:
         self.brake = GoNoGoBrake()
         self.other_minds = OtherMindState(max_actors=32, width=d_model)
         self.curiosity = IntrinsicCuriosity(width=d_model, seed=seed + 1)
+        self.attention_schema = AttentionSchema(width=d_model, seed=seed + 3)
+        self.rng = rng
         self.ep = EquilibriumPropagationLinear(d_model, d_out, seed=seed + 2)
         self.z = np.zeros(d_model, dtype=np.float32)
         self.p = np.zeros(d_model, dtype=np.float32)
@@ -635,6 +680,7 @@ class PLCAOmegaBrain:
                     "reason": "prediction_and_gate_costs_were_still_incurred"}
 
         encoded = np.tanh(self.encoder @ residual).astype(np.float32)
+        encoded = self.attention_schema.steer(encoded)
         fast_recall = self.fast_memory.read(encoded)
         episodic_recall, episodic_match = self.episodic.retrieve(encoded)
         sensory_weight = 0.45 + 0.30 * self.chemistry.state.acetylcholine
@@ -652,15 +698,27 @@ class PLCAOmegaBrain:
         self.p = np.clip(self.p + 0.2 * (target - self.z), -5.0, 5.0).astype(np.float32)
         ticks = min(max_ticks, 4 + int(round(4.0 * self.chemistry.state.serotonin)))
         damping = 0.35 + 0.45 * self.chemistry.state.noradrenaline
-        for tick in range(ticks):
+        trap_escapes = 0
+        for tick_index in range(ticks):
             self.z, self.p = damped_verlet_step(
                 self.z, self.p,
                 lambda state: self._potential_gradient(state, x, target),
                 dt=0.08, damping=damping,
             )
+            residual_level = float(np.linalg.norm(self._potential_gradient(self.z, x, target))
+                                   / math.sqrt(self.d_model))
+            if self.attention_schema.update(self.z, target, residual_level):
+                trap_escapes += 1
+                target = np.clip(0.9 * target + 0.1 * self.attention_schema.focus,
+                                 -6.0, 6.0).astype(np.float32)
             if float(np.dot(self.p, self.p)) < 1e-5:
                 break
-        ticks_used = tick + 1
+        ticks_used = tick_index + 1
+        used_imagination = False
+        imagination = None
+        if surprise > 0.65 and self.homeostasis.energy > 0.35:
+            imagination = self.counterfactual_imagine(x, target, branches=3, horizon=3)
+            used_imagination = True
         final_error = self.predictor @ self.z - x
         final_surprise = float(np.linalg.norm(final_error) / math.sqrt(self.d_in))
         conflict = float(np.clip(np.linalg.norm(self.z - target) / (math.sqrt(self.d_model) + 1e-8), 0.0, 1.0))
@@ -683,12 +741,57 @@ class PLCAOmegaBrain:
         proposal = self.z.copy() if gate["approved"] else None
         if gate["approved"]:
             self.last_proposal = self.z.copy()
-        return {"mode": "SYSTEM_2_VERLET" if gate["approved"] else "SYSTEM_2_VETOED",
-                "proposal": proposal, "approved": gate["approved"], "ticks": ticks_used,
-                "surprise": final_surprise, "initial_surprise": surprise,
+        mode = "SYSTEM_2_VERLET_COUNTERFACTUAL" if used_imagination else "SYSTEM_2_VERLET"
+        if not gate["approved"]:
+            mode = "SYSTEM_2_VETOED"
+        return {"mode": mode, "proposal": proposal, "approved": gate["approved"], "ticks": ticks_used,
+                "trap_escapes": trap_escapes, "used_imagination": used_imagination,
+                "imagination": imagination, "surprise": final_surprise, "initial_surprise": surprise,
                 "episodic_similarity": episodic_match, "brake": gate,
                 "neuromodulators": vars(self.chemistry.state).copy(),
                 "energy_control": self.homeostasis.energy}
+
+    def counterfactual_imagine(
+        self,
+        observation: np.ndarray,
+        target: np.ndarray,
+        *,
+        branches: int = 3,
+        horizon: int = 3,
+        inverse_temperature: float = 2.0,
+    ) -> dict:
+        """Compare bounded latent futures while leaving real fast memory frozen."""
+        x = _finite_vector("imagination observation", observation, self.d_in)
+        target_state = _finite_vector("imagination target", target, self.d_model)
+        if not 1 <= branches <= 8 or not 1 <= horizon <= 8:
+            raise ValueError("branches and horizon must be in [1, 8]")
+        initial_z, initial_p = self.z.copy(), self.p.copy()
+        memory_snapshot = self.fast_memory.matrix.copy()
+        final_positions, final_momenta, actions = [], [], []
+        for branch in range(branches):
+            z_branch, p_branch = initial_z.copy(), initial_p.copy()
+            if branch:
+                p_branch += self.rng.normal(0.0, 0.15, size=self.d_model).astype(np.float32)
+            action = 0.0
+            for _ in range(horizon):
+                z_branch, p_branch = damped_verlet_step(
+                    z_branch, p_branch,
+                    lambda state: self._potential_gradient(state, x, target_state),
+                    dt=0.08, damping=0.5,
+                )
+                error = self.predictor @ z_branch - x
+                action += (0.5 * float(np.dot(error, error))
+                           + 0.175 * float(np.sum((z_branch - target_state) ** 2))
+                           + 0.15 * float(np.dot(p_branch, p_branch)))
+            final_positions.append(z_branch)
+            final_momenta.append(p_branch)
+            actions.append(action)
+        weights = counterfactual_branch_weights(np.asarray(actions), inverse_temperature)
+        self.z = np.average(np.stack(final_positions), axis=0, weights=weights).astype(np.float32)
+        self.p = np.average(np.stack(final_momenta), axis=0, weights=weights).astype(np.float32)
+        if not np.array_equal(memory_snapshot, self.fast_memory.matrix):
+            raise RuntimeError("counterfactual rollouts must leave real fast memory unchanged")
+        return {"actions": actions, "weights": weights, "branches": branches, "horizon": horizon}
 
     def record_verified_feedback(
         self,
@@ -755,6 +858,6 @@ class PLCAOmegaBrain:
 __all__ = [
     "CODEBOOK", "Neuromodulators", "Homeostasis", "ResonantDeltaField", "EpisodicMemory",
     "CerebellumReflexCache", "GoNoGoBrake", "OtherMindState", "IntrinsicCuriosity",
-    "EquilibriumPropagationLinear", "PLCAOmegaBrain", "quantize_5_symbol_power2",
+    "AttentionSchema", "EquilibriumPropagationLinear", "PLCAOmegaBrain", "quantize_5_symbol_power2",
     "shift_add_matvec_int", "damped_verlet_step", "counterfactual_branch_weights",
 ]
