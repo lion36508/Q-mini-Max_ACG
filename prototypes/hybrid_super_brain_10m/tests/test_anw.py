@@ -49,6 +49,11 @@ class TestANWRuntime(unittest.TestCase):
 
     def test_workspace_selects_exact_top_k_including_ties(self):
         module = ANWCore(self.config)
+        # Force every specialist score to tie; index-based top-k must still
+        # return exactly k distinct specialist indices for each slot.
+        with torch.no_grad():
+            module.workspace.query.weight.zero_()
+            module.workspace.key.weight.zero_()
         observation = torch.randn(2, 16)
         state = module.initial_state(2)
         next_state, diag = module.forward_tick(observation, state)
@@ -72,6 +77,52 @@ class TestANWRuntime(unittest.TestCase):
         self.assertEqual(loaded.tick_count, a.tick_count)
         self.assertTrue(torch.equal(loaded.workspace, a.workspace))
         self.assertTrue(torch.equal(loaded.self_state, a.self_state))
+
+    def test_sequence_encoder_connects_local_attention_and_workspace(self):
+        module = ANWCore(self.config).eval()
+        state = module.initial_state(2)
+        sequence = torch.randn(2, 5, 16)
+        encoded, updated, diagnostics, retrieved = module.encode_sequence(
+            sequence, state
+        )
+        self.assertEqual(tuple(encoded.shape), (2, 5, 16))
+        self.assertEqual(updated.tick_count, 5)
+        self.assertEqual(len(diagnostics), 5)
+        self.assertEqual(len(retrieved), 5)
+        self.assertTrue(all(len(batch_matches) == 0 for batch_matches in retrieved))
+        # The connected sequence path must propagate gradients through attention
+        # and the recurrent workspace when used for training.
+        train_state = module.initial_state(1)
+        train_sequence = torch.randn(1, 4, 16, requires_grad=True)
+        enc, _, _, _ = module.encode_sequence(train_sequence, train_state)
+        enc.square().mean().backward()
+        self.assertTrue(torch.isfinite(train_sequence.grad).all())
+        self.assertTrue(torch.isfinite(module.local_attention.qkv.weight.grad).all())
+
+    def test_sequence_encoder_retrieves_memory_and_feeds_workspace(self):
+        module = ANWCore(self.config).eval()
+        bank = BoundedEpisodicIndex(max_records=4)
+        bank.add("episode-1", "Exact source payload.", torch.randn(16), source="user_input")
+        state = module.initial_state(1)
+        sequence = torch.randn(1, 3, 16)
+        encoded, updated, diagnostics, retrieved = module.encode_sequence(
+            sequence, state, episodic_index=bank, retrieval_top_k=1
+        )
+        self.assertEqual(updated.tick_count, 3)
+        self.assertEqual(len(retrieved), 3)
+        for timestep in retrieved:
+            self.assertEqual(timestep[0][0][0].payload, "Exact source payload.")
+        self.assertTrue(torch.isfinite(updated.workspace).all())
+
+    def test_forward_tick_checks_memory_context(self):
+        module = ANWCore(self.config)
+        state = module.initial_state(2)
+        obs = torch.randn(2, 16)
+        context = torch.randn(2, 16)
+        updated, _ = module.forward_tick(obs, state, memory_context=context)
+        self.assertEqual(updated.tick_count, 1)
+        with self.assertRaises(ValueError):
+            module.forward_tick(obs, state, memory_context=torch.randn(2, 8))
 
     def test_uncalibrated_deliberation_always_abstains_and_is_bounded(self):
         module = ANWCore(self.config).eval()
@@ -116,9 +167,17 @@ class TestANWRuntime(unittest.TestCase):
 
     def test_exact_payload_immutable_and_derived_summaries_separate(self):
         bank = BoundedEpisodicIndex(max_records=4)
-        original = bank.add("fact-v1", "Exact source text.", torch.tensor([1.0, 0.0]))
+        original = bank.add(
+            "fact-v1", "Exact source text.", torch.tensor([1.0, 0.0]),
+            source="user_observation", confidence=0.91,
+            metadata={"episode": 4, "verified": True},
+        )
         bank.add_derived_summary("fact-v1", "A revisable derived summary.")
         self.assertEqual(bank.get("fact-v1"), original)
+        self.assertEqual(bank.get("fact-v1").source, "user_observation")
+        self.assertEqual(bank.get("fact-v1").confidence, 0.91)
+        self.assertEqual(bank.get("fact-v1").metadata["episode"], 4)
+        self.assertTrue(bank.get("fact-v1").created_at)
         self.assertEqual(bank.get("fact-v1").payload, "Exact source text.")
         self.assertEqual(len(bank.derived_summaries("fact-v1")), 1)
         with self.assertRaises(ValueError):
@@ -126,17 +185,31 @@ class TestANWRuntime(unittest.TestCase):
 
     def test_bounded_index_retrieval_and_round_trip(self):
         bank = BoundedEpisodicIndex(max_records=2)
-        bank.add("a", "alpha", torch.tensor([1.0, 0.0]))
-        bank.add("b", "beta", torch.tensor([0.0, 1.0]))
+        bank.add(
+            "a", "alpha", torch.tensor([1.0, 0.0]),
+            source="sensor-A", confidence=0.8, metadata={"sequence": 12},
+        )
+        bank.add("b", "beta", torch.tensor([0.0, 1.0]), source="sensor-B")
         self.assertEqual(bank.retrieve(torch.tensor([0.9, 0.1]), 1)[0][0].record_id, "a")
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "episodes.json"
             bank.save(path)
             loaded = BoundedEpisodicIndex.load(path)
         self.assertEqual(loaded.get("a").payload, "alpha")
+        self.assertEqual(loaded.get("a").source, "sensor-A")
+        self.assertEqual(loaded.get("a").confidence, 0.8)
+        self.assertEqual(loaded.get("a").metadata["sequence"], 12)
+        self.assertEqual(loaded.get("a").created_at, bank.get("a").created_at)
+        context, matches = loaded.retrieve_context(torch.tensor([[1.0, 0.0]]), 1)
+        self.assertEqual(tuple(context.shape), (1, 2))
+        self.assertEqual(matches[0][0][0].payload, "alpha")
         with self.assertRaises(OverflowError):
             loaded.add("c", "gamma", torch.tensor([1.0, 1.0]))
         self.assertEqual(len(loaded.retrieve(torch.tensor([1.0, 0.0]), 2)), 2)
+        loaded.add_derived_summary("a", "derived")
+        self.assertTrue(loaded.delete("a"))
+        self.assertIsNone(loaded.get("a"))
+        self.assertEqual(loaded.derived_summaries("a"), tuple())
 
     def test_heartbeat_is_explicit_bounded_and_never_automatic(self):
         self.assertIsNone(request_heartbeat_tick(
