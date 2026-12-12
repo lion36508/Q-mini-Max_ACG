@@ -84,6 +84,7 @@ class TestHybridSuperBrain(unittest.TestCase):
         )
         self.assertTrue(torch.isfinite(out.loss))
         self.assertTrue(torch.isfinite(out.cognitive_loss))
+        self.assertTrue(torch.isfinite(out.social_prediction_loss))
         self.assertIsNotNone(out.cognitive_state)
         self.assertIsNotNone(out.cognitive_diagnostics)
         self.assertEqual(tuple(out.cognitive_diagnostics.homeostasis.shape), (2, 7, 4))
@@ -100,6 +101,8 @@ class TestHybridSuperBrain(unittest.TestCase):
             model.cognitive.branch_transition[0].weight,
             model.cognitive.branch_value[0].weight,
             model.cognitive.branch_risk[0].weight,
+            model.cognitive.social_predictor[0].weight,
+            model.cognitive.social_cell.weight_ih,
         ):
             self.assertIsNotNone(parameter.grad)
             self.assertTrue(torch.isfinite(parameter.grad).all())
