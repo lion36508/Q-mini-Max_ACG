@@ -380,6 +380,52 @@ class TestReproducibleTraining(unittest.TestCase):
         )
         self.assertGreater(model.parameter_count(), 0)
 
+    def test_adaptive_depth_trainer_updates_halt_policy_and_logs_depth(self):
+        base = self.config()
+        config = HybridConfig(
+            **{
+                **base.__dict__,
+                "max_reasoning_steps": 3,
+                "enable_anw": True,
+                "anw_local_window": 4,
+                "anw_workspace_slots": 2,
+                "anw_specialists": 3,
+                "anw_specialist_top_k": 2,
+                "anw_max_reasoning_ticks": 3,
+                "adaptive_depth": True,
+                "refinement_ponder_loss_weight": 0.02,
+            }
+        )
+        training_config = TrainingConfig(
+            max_steps=3, batch_size=2, block_size=8, grad_accum_steps=1,
+            learning_rate=1e-3, warmup_steps=1, reasoning_steps=3,
+            precision="none", seed=83, eval_every=0, save_every=0,
+        )
+        torch.manual_seed(83)
+        model = HybridSuperBrain10M(config)
+        trainer = PrototypeTrainer(
+            model, training_config, device="cpu",
+            manifest_sha256=self.manifest.manifest_sha256,
+            tokenizer_sha256=self.tokenizer_hash,
+        )
+        batcher = StatefulBatcher(self.train, batch_size=2, seed=83)
+        halt_before = model.refinement.depth_controller.weight.detach().clone()
+        metrics = trainer.train_step(batcher)
+        halt_after = model.refinement.depth_controller.weight.detach()
+        self.assertTrue(metrics["optimizer_step_applied"])
+        self.assertGreater(
+            float((halt_after - halt_before).abs().sum()),
+            0.0,
+            "ACT halt controller must receive the task/ponder training signal",
+        )
+        self.assertTrue(torch.isfinite(torch.tensor(metrics["expected_refinement_steps"])))
+        self.assertLessEqual(metrics["expected_refinement_steps"], 3.0)
+        self.assertGreaterEqual(metrics["expected_refinement_steps"], 1.0)
+        self.assertLessEqual(metrics["refinement_steps_executed_max"], 3)
+        validation = trainer.evaluate(self.validation, batch_size=2)
+        self.assertTrue(math.isfinite(validation["expected_refinement_steps"]))
+        self.assertLessEqual(validation["refinement_steps_executed_max"], 3)
+
     def test_checkpoint_rejects_manifest_or_model_config_mismatch(self):
         torch.manual_seed(4)
         model = HybridSuperBrain10M(self.config())

@@ -562,6 +562,8 @@ class PrototypeTrainer:
         confidence_loss = 0.0
         prediction_batches = 0
         confidence_batches = 0
+        expected_refinement_steps = 0.0
+        max_refinement_steps_executed = 0
 
         for cpu_batch, target_count in zip(cpu_batches, target_counts):
             batch = {key: value.to(self.device) for key, value in cpu_batch.items()}
@@ -593,6 +595,19 @@ class PrototypeTrainer:
             if confidence_value is not None:
                 confidence_loss += float(confidence_value.detach().float().cpu()) * weight
                 confidence_batches += 1
+            expected_depth = getattr(output, "expected_refinement_steps", None)
+            if expected_depth is not None:
+                depth_targets = expected_depth[:, :-1]
+                depth_mask = batch["labels"][:, 1:] != IGNORE_INDEX
+                if depth_targets.shape != depth_mask.shape:
+                    raise RuntimeError("expected refinement-depth trace is not token-aligned")
+                depth_mean = (
+                    depth_targets * depth_mask.to(depth_targets.dtype)
+                ).sum() / depth_mask.sum().to(depth_targets.dtype)
+                expected_refinement_steps += float(depth_mean.detach().float().cpu()) * weight
+            executed_depth = getattr(output, "refinement_steps_executed", None)
+            if isinstance(executed_depth, int):
+                max_refinement_steps_executed = max(max_refinement_steps_executed, executed_depth)
 
         if self.use_scaler:
             self.scaler.unscale_(self.optimizer)
@@ -620,6 +635,8 @@ class PrototypeTrainer:
             "language_loss": language_loss,
             "prediction_loss": prediction_loss if prediction_batches else 0.0,
             "confidence_loss": confidence_loss if confidence_batches else 0.0,
+            "expected_refinement_steps": expected_refinement_steps,
+            "refinement_steps_executed_max": max_refinement_steps_executed,
             "gradient_accumulation_targets": total_targets,
             "grad_norm": float(torch.as_tensor(grad_norm).detach().cpu()),
             "learning_rate": float(self.optimizer.param_groups[0]["lr"]),
@@ -640,6 +657,8 @@ class PrototypeTrainer:
         total_confidence_loss = 0.0
         prediction_batches = 0
         confidence_batches = 0
+        total_refinement_steps = 0.0
+        max_refinement_steps_executed = 0
         total_tokens = 0
         for start in range(0, len(dataset), batch_size):
             items = [dataset[i] for i in range(start, min(start + batch_size, len(dataset)))]
@@ -667,6 +686,19 @@ class PrototypeTrainer:
                 if confidence_value is not None:
                     total_confidence_loss += float(confidence_value.detach().float().cpu()) * targets
                     confidence_batches += 1
+                expected_depth = getattr(output, "expected_refinement_steps", None)
+                if expected_depth is not None:
+                    depth_targets = expected_depth[:, :-1]
+                    depth_mask = batch["labels"][:, 1:] != IGNORE_INDEX
+                    if depth_targets.shape != depth_mask.shape:
+                        raise RuntimeError("validation refinement-depth trace is not token-aligned")
+                    depth_sum = (
+                        depth_targets * depth_mask.to(depth_targets.dtype)
+                    ).sum()
+                    total_refinement_steps += float(depth_sum.detach().float().cpu())
+                executed_depth = getattr(output, "refinement_steps_executed", None)
+                if isinstance(executed_depth, int):
+                    max_refinement_steps_executed = max(max_refinement_steps_executed, executed_depth)
                 total_tokens += targets
         if total_tokens == 0:
             raise ValueError("validation dataset contains no next-token targets")
@@ -675,6 +707,8 @@ class PrototypeTrainer:
             "validation_loss": mean_language_loss,
             "validation_perplexity": math.exp(min(mean_language_loss, 20.0)),
             "validation_objective": total_objective / total_tokens,
+            "expected_refinement_steps": total_refinement_steps / total_tokens,
+            "refinement_steps_executed_max": max_refinement_steps_executed,
             "validation_tokens": total_tokens,
         }
         if prediction_batches:

@@ -231,6 +231,136 @@ class TestHybridSuperBrain(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "configured ANW latent tick budget"):
             model(ids, reasoning_steps=4)
 
+    @staticmethod
+    def _adaptive_config():
+        base = TestHybridSuperBrain._integrated_config()
+        return HybridConfig(
+            **{
+                **base.__dict__,
+                "adaptive_depth": True,
+                "anw_max_reasoning_ticks": 4,
+                "refinement_ponder_loss_weight": 0.02,
+                "adaptive_halt_threshold": 0.95,
+            }
+        )
+
+    def test_adaptive_depth_training_uses_soft_halting_and_trains_controller(self):
+        torch.manual_seed(101)
+        model = HybridSuperBrain10M(self._adaptive_config()).train()
+        ids = torch.randint(0, model.config.vocab_size, (2, 8))
+        out = model(ids, labels=ids, reasoning_steps=3)
+        self.assertTrue(torch.isfinite(out.ponder_loss))
+        self.assertEqual(tuple(out.depth_logits.shape), (2, 8, 3))
+        self.assertEqual(tuple(out.expected_refinement_steps.shape), (2, 8))
+        self.assertEqual(out.refinement_steps_executed, 3)
+        self.assertTrue((out.expected_refinement_steps >= 1.0).all())
+        self.assertTrue((out.expected_refinement_steps <= 3.0).all())
+        self.assertTrue(torch.allclose(
+            out.loss,
+            out.language_loss
+            + model.config.refinement_ponder_loss_weight * out.ponder_loss
+            + model.config.anw_prediction_loss_weight * out.prediction_loss
+            + model.config.anw_confidence_loss_weight * out.confidence_loss,
+        ))
+        out.loss.backward()
+        gradient = model.refinement.depth_controller.weight.grad
+        self.assertIsNotNone(gradient)
+        self.assertTrue(torch.isfinite(gradient).all())
+        self.assertGreater(float(gradient.abs().sum().detach()), 0.0)
+
+    def test_adaptive_depth_inference_can_exit_before_maximum(self):
+        model = HybridSuperBrain10M(self._adaptive_config()).eval()
+        with torch.no_grad():
+            model.refinement.depth_controller.weight.zero_()
+            model.refinement.depth_controller.bias.copy_(
+                torch.tensor([10.0, -10.0, -10.0, -10.0])
+            )
+        ids = torch.randint(0, model.config.vocab_size, (2, 7))
+        with torch.inference_mode():
+            out = model(ids, reasoning_steps=3)
+        self.assertEqual(out.refinement_steps_executed, 1)
+        self.assertEqual(tuple(out.depth_logits.shape), (2, 7, 1))
+        self.assertTrue(torch.equal(
+            out.expected_refinement_steps, torch.ones(2, 7)
+        ))
+        self.assertAlmostEqual(float(out.ponder_loss), 1.0, places=6)
+
+    def test_adaptive_depth_inference_never_exceeds_hard_limit(self):
+        model = HybridSuperBrain10M(self._adaptive_config()).eval()
+        with torch.no_grad():
+            model.refinement.depth_controller.weight.zero_()
+            model.refinement.depth_controller.bias.fill_(-10.0)
+        ids = torch.randint(0, model.config.vocab_size, (1, 7))
+        with torch.inference_mode():
+            out = model(ids, reasoning_steps=3)
+        self.assertEqual(out.refinement_steps_executed, 3)
+        self.assertEqual(tuple(out.depth_logits.shape), (1, 7, 3))
+        self.assertTrue(torch.equal(
+            out.expected_refinement_steps, torch.full((1, 7), 3.0)
+        ))
+
+    def test_adaptive_ponder_loss_ignores_padded_targets(self):
+        model = HybridSuperBrain10M(self._adaptive_config()).train()
+        ids = torch.randint(0, model.config.vocab_size, (2, 8))
+        labels = ids.clone()
+        labels[:, 4:] = -100
+        out = model(ids, labels=labels, reasoning_steps=3)
+        valid = labels[:, 1:] != -100
+        expected = (
+            out.expected_refinement_steps[:, :-1] * valid.to(out.expected_refinement_steps.dtype)
+        ).sum() / valid.sum()
+        self.assertTrue(torch.allclose(out.ponder_loss, expected))
+        self.assertTrue(torch.isfinite(out.loss))
+
+    def test_adaptive_depth_is_causal_for_earlier_tokens(self):
+        torch.manual_seed(109)
+        model = HybridSuperBrain10M(self._adaptive_config()).eval()
+        ids_a = torch.randint(0, model.config.vocab_size, (1, 9))
+        ids_b = ids_a.clone()
+        ids_b[0, 7] = (ids_b[0, 7] + 13) % model.config.vocab_size
+        with torch.inference_mode():
+            out_a = model(ids_a, reasoning_steps=4)
+            out_b = model(ids_b, reasoning_steps=4)
+        self.assertTrue(torch.allclose(
+            out_a.logits[:, :7], out_b.logits[:, :7], atol=1e-5, rtol=1e-5
+        ))
+        self.assertTrue(torch.equal(
+            out_a.expected_refinement_steps[:, :7],
+            out_b.expected_refinement_steps[:, :7],
+        ))
+
+    def test_adaptive_depth_streaming_resume_matches_full_sequence(self):
+        torch.manual_seed(110)
+        model = HybridSuperBrain10M(self._adaptive_config()).eval()
+        ids = torch.randint(0, model.config.vocab_size, (1, 10))
+        with torch.inference_mode():
+            full = model(ids, reasoning_steps=4).logits
+            prefix = model(ids[:, :6], use_cache=True, reasoning_steps=4)
+            suffix = model(
+                ids[:, 6:], inference_state=prefix.inference_state,
+                use_cache=True, reasoning_steps=4,
+            )
+        self.assertTrue(torch.allclose(
+            full[:, 6:], suffix.logits, atol=4e-4, rtol=4e-4
+        ))
+
+    def test_fixed_depth_mode_remains_backward_compatible(self):
+        model = HybridSuperBrain10M(self._integrated_config()).eval()
+        ids = torch.randint(0, model.config.vocab_size, (2, 7))
+        with torch.inference_mode():
+            out = model(ids, reasoning_steps=2)
+        self.assertFalse(model.config.adaptive_depth)
+        self.assertIsNone(out.ponder_loss)
+        self.assertEqual(out.refinement_steps_executed, 2)
+        self.assertTrue(torch.equal(out.expected_refinement_steps, torch.full((2, 7), 2.0)))
+
+    def test_adaptive_depth_config_rejects_invalid_halt_threshold(self):
+        base = self._integrated_config()
+        with self.assertRaisesRegex(ValueError, "adaptive_halt_threshold"):
+            HybridConfig(**{**base.__dict__, "adaptive_halt_threshold": 1.0}).validate()
+        with self.assertRaisesRegex(ValueError, "ponder_loss_weight"):
+            HybridConfig(**{**base.__dict__, "refinement_ponder_loss_weight": -0.1}).validate()
+
     def test_integrated_anw_causal_future_isolation(self):
         torch.manual_seed(22)
         model = HybridSuperBrain10M(self._integrated_config()).eval()
