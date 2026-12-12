@@ -17,6 +17,9 @@ class WorkspaceState:
     anw_workspace:Optional[Tensor]=None
     attention_schema:Optional[Tensor]=None
     free_energy:Optional[Tensor]=None
+    valence:Optional[Tensor]=None
+    landmark_vault:Any=None
+    hawkes_memory:Any=None
     neuromodulators:Dict[str,Tensor]=field(default_factory=dict)
     hawkes_events:List[dict]=field(default_factory=list)
     episodic_records:List[dict]=field(default_factory=list)
@@ -32,12 +35,13 @@ class WorkspaceState:
 
     def reset_episode(self,*,keep_fast_weights:bool=True,keep_episodic:bool=True)->None:
         self.wave_real=None;self.wave_imag=None;self.self_state=None
-        self.anw_workspace=None;self.attention_schema=None;self.free_energy=None
+        self.anw_workspace=None;self.attention_schema=None;self.free_energy=None;self.valence=None
         self.homeostasis=None;self.neuromodulators={};self.user_belief={};self.step=0
         if not keep_fast_weights:
             self.fast_weights=None;self.protected_basis=None
         if not keep_episodic:
             self.episodic_records.clear();self.hawkes_events.clear()
+            self.landmark_vault=None;self.hawkes_memory=None
         self.diagnostics.clear()
 
 @dataclass

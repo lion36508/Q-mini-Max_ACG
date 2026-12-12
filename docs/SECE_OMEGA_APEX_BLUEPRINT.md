@@ -19,12 +19,12 @@ Do not call Transformer designs "fatally broken": they have real costs and limit
 
 Inputs are aligned into the model width:
 
-- UTF-8 bytes: IDs 0–255 with fixed four-byte patch slots. This is lossless byte grouping, not semantic tokenization.
+- UTF-8 bytes: IDs 0–255 with fixed four-byte patch slots and within-slot entropy/surprisal weights. This is lossless byte grouping, not semantic tokenization.
 - Visual glyphs: optional 16×16 monochrome glyph rasters aligned to byte positions.
 - Acoustic/phoneme features: optional aligned log-mel or phoneme-feature tensors. Microphone capture and ASR environment are not part of the model package.
 - Code/logic: typed AST node IDs, edges and optional label-byte sequences. Parsing is separate from model encoding; AST processing never executes source code.
 
-The executable small model exposes all four inputs through `MultimodalPerception`. Glyph/acoustic/AST branches start as optional residual channels with learned gates.
+The executable small model exposes all four inputs through `MultimodalPerception` and applies the entropy-weighted four-byte patcher before encoding. Glyph/acoustic/AST branches start as optional residual channels with learned gates.
 
 ### Layer 2 — 3:1 recurrent macro-block backbone
 

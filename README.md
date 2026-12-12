@@ -201,3 +201,10 @@ The model-only implementation is being expanded in `src/sece/`:
 See [master blueprint](docs/SECE_OMEGA_APEX_BLUEPRINT.md), [implementation status](docs/SECE_OMEGA_APEX_IMPLEMENTATION_STATUS.md), and [math contracts](docs/SECE_OMEGA_APEX_MATH.md).
 
 The executable `SECEOmegaEngine` is a small-width reference. `SECEApexShapeGraph` verifies flagship parameter shapes only; it is not a production forward graph or trained model. The external code/physics/adversarial/lifetime environments remain deferred.
+
+
+### Latest model-only increment
+
+The model reference now applies entropy-weighted fixed four-byte patching before its byte embeddings. Exact landmark payloads are stored per caller session with SHA-256 verification; top-8 vector candidate retrieval returns the original bytes and supplies an embedding-derived context to the model. The session also carries analytical elapsed-time homeostasis and a bounded event-memory service.
+
+These are reference components: landmark candidate selection still scans the stored records, not an O(1) index; the exact 2.02B executable forward graph and real training checkpoint remain future engineering gates.

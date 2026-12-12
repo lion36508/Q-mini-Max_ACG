@@ -16,10 +16,14 @@ from .core.plasticity import ChunkedOrthogonalPlasticity
 from .reasoning.hamiltonian import RoutedHamiltonianAttractors
 from .reasoning.sheaf_energy import AnchoredSheafEnergy
 from .perception.multimodal import MultimodalPerception
+from .perception.byte_patcher import EntropyWeightedBytePatcher,EntropyBytePatchOutput
 from .workspace.interoception import InteroceptionEngine,InteroceptionOutput
 from .workspace.self_model import RecursiveSelfModel,SelfModelOutput
 from .workspace.somatic_bus import SomaticNeuromodulatoryBus,SomaticControl
 from .workspace.anw import AutonomousNeuralWorkspace,ANWOutput
+from .workspace.landmark_vault import SparseLandmarkVault
+from .workspace.hawkes_memory import PowerLawHawkesMemory,MemoryEvent
+from .workspace.homeostasis import ou_time_jump
 
 @dataclass
 class SECEOutput:
@@ -34,6 +38,8 @@ class SECEOutput:
     self_model:SelfModelOutput
     somatic:SomaticControl
     anw:ANWOutput
+    byte_patch:EntropyBytePatchOutput
+    landmark_context:Tensor
 
 class SECEOmegaEngine(nn.Module):
     """Small-width unified model with explicit, isolated session state."""
@@ -55,6 +61,7 @@ class SECEOmegaEngine(nn.Module):
         self.vocab_size,self.d_model,self.layers=vocab_size,d_model,layers
         self.somatic_neutral=bool(somatic_neutral)
         self.byte_embedding=nn.Embedding(vocab_size,d_model)
+        self.byte_patcher=EntropyWeightedBytePatcher()
         self.perception=MultimodalPerception(d_model,acoustic_features,
                                              enable_glyph=enable_glyph,
                                              enable_acoustic=enable_acoustic,
@@ -78,6 +85,8 @@ class SECEOmegaEngine(nn.Module):
         self.mtp_heads=nn.ModuleList([nn.Linear(d_model,vocab_size) for _ in range(4)])
         self.workspace_gate=nn.Parameter(torch.tensor(0.1))
         self.schema_gate=nn.Parameter(torch.tensor(0.0))
+        self.landmark_projection=nn.Linear(d_model,d_model,bias=False)
+        self.landmark_gate=nn.Parameter(torch.tensor(0.0))
         self.interoception_engine=InteroceptionEngine()
         self.self_model_engine=RecursiveSelfModel(d_model)
         self.somatic_bus=SomaticNeuromodulatoryBus()
@@ -94,7 +103,8 @@ class SECEOmegaEngine(nn.Module):
                 think_steps:int|None=None,glyph_pixels:Tensor|None=None,
                 acoustic_features:Tensor|None=None,ast_node_types:Tensor|None=None,
                 ast_edge_index:Tensor|None=None,ast_label_byte_ids:Tensor|None=None,
-                risk_input:Tensor|None=None,correctness_target:Tensor|None=None)->SECEOutput:
+                risk_input:Tensor|None=None,correctness_target:Tensor|None=None,
+                current_time:float|None=None,elapsed_seconds:float=0.0)->SECEOutput:
         if byte_ids.ndim!=2 or byte_ids.shape[1]==0:
             raise ValueError("byte_ids must have non-empty shape [batch,time]")
         if byte_ids.dtype not in (torch.uint8,torch.int8,torch.int16,torch.int32,torch.int64):
@@ -106,7 +116,8 @@ class SECEOmegaEngine(nn.Module):
         previous_anw=state.workspace.anw_workspace
         previous_free=state.workspace.free_energy
 
-        base=self.byte_embedding(byte_ids.long())
+        byte_patch=self.byte_patcher(byte_ids)
+        base=self.byte_embedding(byte_ids.long())*byte_patch.slot_weights.to(self.byte_embedding.weight.dtype).unsqueeze(-1)
         x=self.perception(base,glyph_pixels=glyph_pixels,acoustic_features=acoustic_features,
                           ast_node_types=ast_node_types,ast_edge_index=ast_edge_index,
                           ast_label_byte_ids=ast_label_byte_ids)
@@ -151,6 +162,9 @@ class SECEOmegaEngine(nn.Module):
         state.workspace.fast_weights=session_weight.detach()
         x=x+torch.tanh(self.memory_gate)*memory
 
+        retrieval_query=x.mean(dim=1)
+        landmark_context=self._read_landmark_context(retrieval_query,state,current_time)
+        x=x+torch.tanh(self.landmark_gate)*landmark_context[:,None,:]
         preliminary=self.output(self.norm(x))
         probs=torch.softmax(preliminary.float(),dim=-1)
         entropy=-(probs*probs.clamp_min(1e-9).log()).sum(-1).mean(-1)
@@ -187,7 +201,12 @@ class SECEOmegaEngine(nn.Module):
         state.workspace.anw_workspace=anw.workspace.detach()
         state.workspace.attention_schema=schema.detach()
         state.workspace.free_energy=intero.free_energy.detach()
-        state.workspace.homeostasis=intero.valence.detach()
+        prior_homeostasis=state.workspace.homeostasis
+        if prior_homeostasis is None:
+            prior_homeostasis=torch.zeros_like(intero.valence)
+        homeostasis=ou_time_jump(prior_homeostasis,elapsed_seconds,theta=0.05)+0.1*intero.valence
+        state.workspace.homeostasis=homeostasis.detach()
+        state.workspace.valence=intero.valence.detach()
         state.workspace.neuromodulators={
             "dopamine":somatic.dopamine.detach(),
             "norepinephrine":somatic.norepinephrine.detach(),
@@ -202,6 +221,9 @@ class SECEOmegaEngine(nn.Module):
         state.workspace.step+=1
         state.workspace.diagnostics.update({
             "parameter_count":self.parameter_count(),
+            "mean_byte_entropy":byte_patch.entropy.mean().detach(),
+            "mean_byte_surprisal":byte_patch.surprisal.mean().detach(),
+            "mean_landmark_context_norm":landmark_context.norm(dim=-1).mean().detach(),
             "thought_steps":thought.steps_used.detach(),
             "sheaf_consistent":sheaf.consistent.detach(),
             "anw_continue_probability":anw.continue_probability.detach(),
@@ -210,7 +232,78 @@ class SECEOmegaEngine(nn.Module):
             "confidence":self_output.confidence.detach(),
         })
         return SECEOutput(logits,mtp,hidden,state,sheaf.energy,thought.energy,
-                          thought.selected_banks,intero,self_output,somatic,anw)
+                          thought.selected_banks,intero,self_output,somatic,anw,byte_patch,
+                          landmark_context)
+
+    @torch.no_grad()
+    def remember_exact(self,payload:bytes|str,key:Tensor,state:SECEState,*,timestamp:float,
+                       confidence:float=1.0,source:str="user")->int:
+        """Store an exact source payload and a timestamped salience event in this session."""
+        if isinstance(payload,str):
+            payload=payload.encode("utf-8")
+        if not isinstance(payload,(bytes,bytearray)):
+            raise TypeError("payload must be bytes or UTF-8 text")
+        key=key.detach().reshape(-1).float()
+        if key.numel()!=self.d_model:
+            raise ValueError("landmark key must match d_model")
+        if state.workspace.landmark_vault is None:
+            state.workspace.landmark_vault=SparseLandmarkVault()
+        if state.workspace.hawkes_memory is None:
+            state.workspace.hawkes_memory=PowerLawHawkesMemory()
+        record_id=state.workspace.landmark_vault.store(
+            key,bytes(payload),timestamp=timestamp,confidence=confidence,source=source)
+        event=MemoryEvent(timestamp,float(confidence),tuple(float(v) for v in key.cpu()),source)
+        state.workspace.hawkes_memory.add(event)
+        state.workspace.episodic_records.append({
+            "record_id":record_id,"timestamp":float(timestamp),"source":source,
+            "payload_sha256":state.workspace.landmark_vault._records[-1].sha256
+        })
+        state.workspace.diagnostics["last_landmark_timestamp"]=float(timestamp)
+        return record_id
+
+    @torch.no_grad()
+    def retrieve_exact(self,query:Tensor,state:SECEState,*,current_time:float|None=None,
+                       top_k:int=8)->list[tuple[bytes,float]]:
+        """Return canonical exact payload bytes; vector keys only select candidates."""
+        vault=state.workspace.landmark_vault
+        if vault is None:
+            return []
+        now=float(current_time if current_time is not None else
+                  state.workspace.diagnostics.get("last_landmark_timestamp",0.0))
+        return [(record.payload,score) for record,score in
+                vault.retrieve(query.detach().float(),now,top_k=top_k)]
+
+    def _encode_payload_summary(self,payload:bytes,device)->Tensor:
+        if not payload:
+            return self.byte_embedding.weight.new_zeros((self.d_model,),device=device)
+        ids=torch.tensor(list(payload),device=device,dtype=torch.long)
+        total=self.byte_embedding.weight.new_zeros((self.d_model,),device=device)
+        count=0
+        # Chunked by payload blocks, never materialize the entire [bytes,d_model] table.
+        for start in range(0,ids.numel(),4096):
+            chunk=ids[start:start+4096]
+            total=total+self.byte_embedding(chunk).sum(dim=0)
+            count+=chunk.numel()
+        return total/max(count,1)
+
+    def _read_landmark_context(self,queries:Tensor,state:SECEState,current_time:float|None)->Tensor:
+        batch=queries.shape[0]
+        vault=state.workspace.landmark_vault
+        if vault is None or len(vault)==0:
+            return queries.new_zeros((batch,self.d_model))
+        now=float(current_time if current_time is not None else
+                  state.workspace.diagnostics.get("last_landmark_timestamp",0.0))
+        contexts=[]
+        for query in queries:
+            matches=vault.retrieve(query.detach().float(),now,top_k=8,min_score=0.0)
+            if not matches:
+                contexts.append(queries.new_zeros((self.d_model,)))
+                continue
+            vectors=torch.stack([self._encode_payload_summary(record.payload,queries.device) for record,_ in matches])
+            scores=torch.tensor([score for _,score in matches],device=queries.device,dtype=queries.dtype)
+            weights=torch.softmax(scores,dim=0)
+            contexts.append((vectors.to(queries.dtype)*weights[:,None]).sum(dim=0))
+        return self.landmark_projection(torch.stack(contexts,dim=0))
 
     @torch.no_grad()
     def learn_associations(self,keys:Tensor,values:Tensor,state:SECEState):
