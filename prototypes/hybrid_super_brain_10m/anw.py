@@ -298,6 +298,8 @@ class TickDiagnostics:
     prediction_residual: Tensor
     workspace_delta: Tensor
     selected_specialists: Tensor
+    workspace_summary: Tensor
+    self_state: Tensor
 
 
 @dataclass(frozen=True)
@@ -394,7 +396,9 @@ class ANWCore(nn.Module):
             attention_key_cache=state.attention_key_cache,
             attention_value_cache=state.attention_value_cache,
         )
-        return next_state, TickDiagnostics(residual, delta, selected)
+        return next_state, TickDiagnostics(
+            residual, delta, selected, new_pool, new_self_state
+        )
 
     def encode_sequence(
         self,
