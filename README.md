@@ -241,3 +241,8 @@ The Stage-1 trainer now enables the five-symbol STE quantization schedule (0→h
 ### Reasoning and integrity controls
 
 The model exposes deterministic rational arithmetic, exact finite-difference rule discovery, evidence-weighted belief updates, risk-limited safe-action scoring and a guarded consolidation hook that rolls back if an anchor metric regresses. The somatic budget is bounded to 1–8 internal steps; urgency or patience can raise the budget, while severe integrity threat can freeze fast-memory writes.
+
+
+### Emergency bridge is grouped-query attention
+
+The detachable emergency bridge now uses a 4:1 query-to-key/value head ratio (16 Q heads / 4 KV heads at (d=2048)), a causal sliding window, and a persistent homotopy alpha buffer. The alpha control is not counted as a trainable parameter, so the q/k/v/o matrix count matches the flagship ledger. Streaming mode still requires a persisted KV cache; it refuses to use an enabled bridge without one.

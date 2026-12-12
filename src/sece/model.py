@@ -54,8 +54,9 @@ class SECEOmegaEngine(nn.Module):
     def __init__(self,vocab_size:int=256,d_model:int=128,layers:int=4,*,modes:int=4,
                  attractor_banks:int=8,attractors_per_bank:int=16,top_k_banks:int=2,
                  emergency_layers:tuple[int,...]=(6,12,18,24),acoustic_features:int=80,
-                 enable_glyph:bool=True,enable_acoustic:bool=True,enable_ast:bool=True,
-                 somatic_neutral:bool=True):
+                 emergency_heads:int|None=None,emergency_kv_heads:int|None=None,
+                 emergency_window:int=256,enable_glyph:bool=True,
+                 enable_acoustic:bool=True,enable_ast:bool=True,somatic_neutral:bool=True):
         super().__init__()
         if vocab_size!=256 or d_model<=0 or d_model%8 or layers<=0:
             raise ValueError("byte model requires vocab_size=256, positive layers and d_model multiple of 8")
@@ -66,6 +67,17 @@ class SECEOmegaEngine(nn.Module):
         attractor_budget=layers*attractor_banks*attractors_per_bank*d_model
         if dense_budget>20_000_000 or attractor_budget>10_000_000:
             raise ValueError("requested dimensions exceed the small-engine safety cap; use SECEApexShapeGraph for flagship shape validation")
+        if emergency_heads is None:
+            emergency_heads=16 if d_model%16==0 else 8
+        if emergency_kv_heads is None:
+            emergency_kv_heads=emergency_heads//4
+        if (emergency_heads<=0 or emergency_kv_heads<=0 or d_model%emergency_heads or
+            emergency_heads%emergency_kv_heads or emergency_heads//emergency_kv_heads!=4):
+            raise ValueError("emergency attention must use a four-query-heads-per-KV-head GQA layout")
+        if emergency_window<=0:
+            raise ValueError("emergency_window must be positive")
+        self.emergency_heads,self.emergency_kv_heads=emergency_heads,emergency_kv_heads
+        self.emergency_window=emergency_window
         self.vocab_size,self.d_model,self.layers=vocab_size,d_model,layers
         self.somatic_neutral=bool(somatic_neutral)
         self.byte_embedding=nn.Embedding(vocab_size,d_model)
@@ -76,7 +88,8 @@ class SECEOmegaEngine(nn.Module):
                                              enable_ast=enable_ast)
         self.blocks=nn.ModuleList([
             SECEBlock(d_model,modes=modes,use_emergency_attention=(i+1 in emergency_layers),
-                      use_cognitive_fusion=((i+1)%4==0))
+                      use_cognitive_fusion=((i+1)%4==0),emergency_heads=emergency_heads,
+                      emergency_kv_heads=emergency_kv_heads,emergency_window=emergency_window)
             for i in range(layers)
         ])
         self.fast_memory=ChunkedOrthogonalPlasticity(d_model,d_model)
@@ -424,6 +437,16 @@ class SECEOmegaEngine(nn.Module):
             self.fast_memory.set_protected_basis(q)
         else:
             state.workspace.protected_basis=q.detach().clone()
+
+    @torch.no_grad()
+    def set_emergency_attention_alpha(self,alpha:float)->int:
+        """Apply the bridge homotopy alpha to every configured GQA bridge."""
+        count=0
+        for block in self.blocks:
+            if block.emergency_attention is not None:
+                block.emergency_attention.set_gate(alpha)
+                count+=1
+        return count
 
     @torch.no_grad()
     def detach_emergency_attention(self):
