@@ -282,7 +282,7 @@ class TestHybridSuperBrain(unittest.TestCase):
         self.assertTrue(torch.equal(
             out.expected_refinement_steps, torch.ones(2, 7)
         ))
-        self.assertIsNone(out.ponder_loss)
+        self.assertAlmostEqual(float(out.ponder_loss), 1.0, places=6)
 
     def test_adaptive_depth_inference_never_exceeds_hard_limit(self):
         model = HybridSuperBrain10M(self._adaptive_config()).eval()
