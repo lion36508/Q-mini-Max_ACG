@@ -18,7 +18,7 @@ class TestPLCACore(unittest.TestCase):
         torch.set_num_threads(2)
 
     def test_event_gate_scales_with_energy_and_surprise(self):
-        error = torch.tensor([0.10, 0.10, 0.10])
+        error = torch.tensor([0.04, 0.04, 0.04])
         energy = torch.tensor([1.0, 0.0, 1.0])
         surprise = torch.tensor([0.0, 0.0, 1.0])
         active, threshold = event_gate(
