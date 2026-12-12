@@ -125,7 +125,7 @@ class TestANWRuntime(unittest.TestCase):
             bank.add("fact-v1", "Changed fact", torch.tensor([0.0, 1.0]))
 
     def test_bounded_index_retrieval_and_round_trip(self):
-        bank = BoundedEpisodicIndex(max_records=3)
+        bank = BoundedEpisodicIndex(max_records=2)
         bank.add("a", "alpha", torch.tensor([1.0, 0.0]))
         bank.add("b", "beta", torch.tensor([0.0, 1.0]))
         self.assertEqual(bank.retrieve(torch.tensor([0.9, 0.1]), 1)[0][0].record_id, "a")
