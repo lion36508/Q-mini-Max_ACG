@@ -53,12 +53,16 @@ class ANWSessionState:
     workspace: Tensor
     self_state: Tensor
     tick_count: int = 0
+    attention_key_cache: Optional[Tensor] = None
+    attention_value_cache: Optional[Tensor] = None
 
     def clone(self) -> "ANWSessionState":
         return ANWSessionState(
             self.workspace.detach().clone(),
             self.self_state.detach().clone(),
             int(self.tick_count),
+            None if self.attention_key_cache is None else self.attention_key_cache.detach().clone(),
+            None if self.attention_value_cache is None else self.attention_value_cache.detach().clone(),
         )
 
     def save(self, path: str | Path) -> None:
@@ -71,6 +75,14 @@ class ANWSessionState:
             "workspace": self.workspace.detach().cpu(),
             "self_state": self.self_state.detach().cpu(),
             "tick_count": int(self.tick_count),
+            "attention_key_cache": (
+                None if self.attention_key_cache is None
+                else self.attention_key_cache.detach().cpu()
+            ),
+            "attention_value_cache": (
+                None if self.attention_value_cache is None
+                else self.attention_value_cache.detach().cpu()
+            ),
         }
         try:
             torch.save(payload, temporary)
@@ -106,7 +118,28 @@ class ANWSessionState:
             raise ValueError("self_state shape is incompatible with workspace")
         if not torch.isfinite(workspace).all() or not torch.isfinite(self_state).all():
             raise ValueError("session state contains non-finite values")
-        return cls(workspace.clone(), self_state.clone(), ticks)
+        key_cache = payload.get("attention_key_cache")
+        value_cache = payload.get("attention_value_cache")
+        if (key_cache is None) != (value_cache is None):
+            raise ValueError("attention cache key/value tensors must be present together")
+        if key_cache is not None:
+            expected_prefix = (workspace.shape[0], config.n_heads)
+            if (
+                not isinstance(key_cache, Tensor) or not isinstance(value_cache, Tensor)
+                or key_cache.ndim != 4 or value_cache.ndim != 4
+                or key_cache.shape != value_cache.shape
+                or key_cache.shape[:2] != expected_prefix
+                or key_cache.shape[-1] != config.d_model // config.n_heads
+                or key_cache.shape[-2] > max(0, config.local_window - 1)
+            ):
+                raise ValueError("attention cache shape is incompatible with ANWConfig")
+            if not torch.isfinite(key_cache).all() or not torch.isfinite(value_cache).all():
+                raise ValueError("attention cache contains non-finite values")
+        return cls(
+            workspace.clone(), self_state.clone(), ticks,
+            None if key_cache is None else key_cache.clone(),
+            None if value_cache is None else value_cache.clone(),
+        )
 
 
 class SlidingWindowCausalAttention(nn.Module):
@@ -130,7 +163,12 @@ class SlidingWindowCausalAttention(nn.Module):
         self.qkv = nn.Linear(d_model, 3 * d_model, bias=False)
         self.output = nn.Linear(d_model, d_model, bias=False)
 
-    def forward(self, x: Tensor) -> Tensor:
+    def forward_chunk(
+        self,
+        x: Tensor,
+        past_key_value: Optional[tuple[Tensor, Tensor]] = None,
+    ) -> tuple[Tensor, tuple[Tensor, Tensor]]:
+        """Process a chunk and return the rolling W-1 key/value cache."""
         if x.ndim != 3 or x.shape[-1] != self.d_model:
             raise ValueError("x must have shape [batch, time, d_model]")
         batch, length, _ = x.shape
@@ -140,32 +178,66 @@ class SlidingWindowCausalAttention(nn.Module):
         qkv = self.qkv(x).view(
             batch, length, 3, self.n_heads, self.head_dim
         ).permute(2, 0, 3, 1, 4)
-        q, k, v = qkv.unbind(0)
+        q, key, value = qkv.unbind(0)
 
-        # Left padding aligns the final element in each window with its query.
-        k_windows = F.pad(k, (0, 0, self.window - 1, 0))
-        v_windows = F.pad(v, (0, 0, self.window - 1, 0))
-        k_windows = k_windows.unfold(2, self.window, 1).transpose(-1, -2)
-        v_windows = v_windows.unfold(2, self.window, 1).transpose(-1, -2)
+        past_len = 0
+        if past_key_value is not None:
+            old_key, old_value = past_key_value
+            if (
+                old_key.ndim != 4 or old_value.shape != old_key.shape
+                or old_key.shape[:2] != (batch, self.n_heads)
+                or old_key.shape[-1] != self.head_dim
+                or old_key.shape[-2] > max(0, self.window - 1)
+            ):
+                raise ValueError("past key/value cache shape is invalid")
+            if old_key.device != key.device or old_value.device != value.device:
+                raise ValueError("past cache and chunk must share a device")
+            if old_key.dtype != key.dtype or old_value.dtype != value.dtype:
+                raise ValueError("past cache and chunk must share a dtype")
+            past_len = old_key.shape[-2]
+            key = torch.cat((old_key, key), dim=-2)
+            value = torch.cat((old_value, value), dim=-2)
 
-        positions = torch.arange(length, device=x.device)
+        # Every query sees exactly its trailing W positions. Left padding is
+        # applied only while the complete stream has fewer than W items.
+        key_windows = F.pad(key, (0, 0, self.window - 1, 0))
+        value_windows = F.pad(value, (0, 0, self.window - 1, 0))
+        key_windows = key_windows.unfold(2, self.window, 1).transpose(-1, -2)
+        value_windows = value_windows.unfold(2, self.window, 1).transpose(-1, -2)
+        key_windows = key_windows[:, :, past_len:past_len + length]
+        value_windows = value_windows[:, :, past_len:past_len + length]
+
+        positions = torch.arange(past_len, past_len + length, device=x.device)
         offsets = torch.arange(self.window, device=x.device)
         valid = offsets.unsqueeze(0) >= (
             self.window - 1 - positions
         ).unsqueeze(1)
         scores = (
-            q.float().unsqueeze(-2) * k_windows.float()
+            q.float().unsqueeze(-2) * key_windows.float()
         ).sum(dim=-1) / math.sqrt(self.head_dim)
         scores = scores.masked_fill(
             ~valid.view(1, 1, length, self.window),
             torch.finfo(scores.dtype).min,
         )
-        weights = torch.softmax(scores, dim=-1).to(v_windows.dtype)
-        attended = (weights.unsqueeze(-1) * v_windows).sum(dim=-2)
+        weights = torch.softmax(scores, dim=-1).to(value_windows.dtype)
+        attended = (weights.unsqueeze(-1) * value_windows).sum(dim=-2)
         attended = attended.transpose(1, 2).contiguous().view(
             batch, length, self.d_model
         )
-        return self.output(attended)
+        output = self.output(attended)
+
+        cache_size = max(0, self.window - 1)
+        if cache_size:
+            next_key = key[..., -cache_size:, :]
+            next_value = value[..., -cache_size:, :]
+        else:
+            next_key = key[..., :0, :]
+            next_value = value[..., :0, :]
+        return output, (next_key, next_value)
+
+    def forward(self, x: Tensor) -> Tensor:
+        output, _ = self.forward_chunk(x)
+        return output
 
 
 class SpecialistGlobalWorkspace(nn.Module):
@@ -319,6 +391,8 @@ class ANWCore(nn.Module):
             workspace=updated_workspace,
             self_state=new_self_state,
             tick_count=state.tick_count + 1,
+            attention_key_cache=state.attention_key_cache,
+            attention_value_cache=state.attention_value_cache,
         )
         return next_state, TickDiagnostics(residual, delta, selected)
 
@@ -342,7 +416,10 @@ class ANWCore(nn.Module):
             raise ValueError("sequence length must be non-zero")
         if sequence.shape[0] != state.workspace.shape[0]:
             raise ValueError("sequence and session state batch sizes differ")
-        encoded = self.local_attention(sequence)
+        past = None
+        if state.attention_key_cache is not None:
+            past = (state.attention_key_cache, state.attention_value_cache)
+        encoded, present = self.local_attention.forward_chunk(sequence, past)
         current_state = state
         diagnostics: list[TickDiagnostics] = []
         retrieved: list[Any] = []
@@ -360,6 +437,13 @@ class ANWCore(nn.Module):
                 token_state, current_state, memory_context=memory_context
             )
             diagnostics.append(diagnostic)
+        current_state = ANWSessionState(
+            workspace=current_state.workspace,
+            self_state=current_state.self_state,
+            tick_count=current_state.tick_count,
+            attention_key_cache=present[0],
+            attention_value_cache=present[1],
+        )
         return encoded, current_state, tuple(diagnostics), tuple(retrieved)
 
     def deliberate(
