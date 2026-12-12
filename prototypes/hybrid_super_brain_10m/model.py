@@ -300,7 +300,7 @@ class AdaptiveRefinement(nn.Module):
             executed = step + 1
             if not bool(active.any()):
                 break
-        return x, torch.stack(logits_per_step, dim=2), None, expected, executed
+        return x, torch.stack(logits_per_step, dim=2), expected.mean(), expected, executed
 
 
 def _hybrid_config_fingerprint(config: HybridConfig) -> str:
