@@ -36,6 +36,38 @@ class TestFunctionalCognition(unittest.TestCase):
         self.assertEqual(tuple(diagnostics.drives.shape), (2, 6, 4))
         self.assertTrue((next_state.event_count == 6).all())
 
+    def test_homeostatic_energy_recovers_only_on_explicit_bounded_rest_ticks(self):
+        stack = FunctionalCognition(self.config()).eval()
+        state = stack.initial_state(1, device=torch.device("cpu"), dtype=torch.float32)
+        state.homeostasis[:, 0] = 0.2
+        hidden = torch.zeros(1, 2, 16)
+
+        with torch.inference_mode():
+            _, depleted, _ = stack(hidden, state, reasoning_ticks=2)
+            _, rested, _ = stack(
+                hidden, state, reasoning_ticks=2, rest_ticks=3
+            )
+
+        # Two tokens × two reasoning ticks consume 0.04; three rest ticks
+        # replenish 0.03 before the current input is processed.
+        self.assertAlmostEqual(float(depleted.homeostasis[0, 0]), 0.16, places=6)
+        self.assertAlmostEqual(float(rested.homeostasis[0, 0]), 0.19, places=6)
+
+        state.homeostasis[:, 0] = 0.99
+        with torch.inference_mode():
+            _, capped, _ = stack(hidden, state, reasoning_ticks=2, rest_ticks=100)
+        self.assertAlmostEqual(float(capped.homeostasis[0, 0]), 0.96, places=6)
+        self.assertLessEqual(float(capped.homeostasis[0, 0]), 1.0)
+
+    def test_homeostatic_rest_ticks_reject_invalid_values(self):
+        stack = FunctionalCognition(self.config()).eval()
+        state = stack.initial_state(1, device=torch.device("cpu"), dtype=torch.float32)
+        hidden = torch.zeros(1, 2, 16)
+        for invalid in (-1, True, 1.5):
+            with self.subTest(rest_ticks=invalid):
+                with self.assertRaisesRegex(ValueError, "rest_ticks"):
+                    stack(hidden, state, rest_ticks=invalid)
+
     def test_counterfactual_branches_have_bounded_shape_and_trainable_dynamics(self):
         stack = FunctionalCognition(self.config()).train()
         state = stack.initial_state(2, device=torch.device("cpu"), dtype=torch.float32)
