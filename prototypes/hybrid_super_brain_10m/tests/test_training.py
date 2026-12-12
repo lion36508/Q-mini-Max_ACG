@@ -235,14 +235,21 @@ class TestReproducibleTraining(unittest.TestCase):
         )
         batcher = StatefulBatcher(self.train, batch_size=2, seed=3)
         predictor_before = model.anw.world_predictor[0].weight.detach().clone()
+        confidence_before = model.anw.confidence_head.weight.detach().clone()
         metrics = trainer.train_step(batcher)
         self.assertTrue(metrics["optimizer_step_applied"])
         self.assertIsNotNone(model.anw)
         predictor_after = model.anw.world_predictor[0].weight.detach()
+        confidence_after = model.anw.confidence_head.weight.detach()
         self.assertTrue(torch.isfinite(predictor_after).all())
         self.assertGreater(
             float((predictor_after - predictor_before).abs().sum()), 0.0,
             "ANW predictive-world-model weights must receive the auxiliary training signal",
+        )
+        self.assertTrue(torch.isfinite(confidence_after).all())
+        self.assertGreater(
+            float((confidence_after - confidence_before).abs().sum()), 0.0,
+            "ANW confidence-head weights must receive the correctness objective",
         )
         self.assertGreater(model.parameter_count(), 0)
 
