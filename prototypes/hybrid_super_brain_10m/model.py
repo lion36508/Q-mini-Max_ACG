@@ -256,19 +256,23 @@ class AdaptiveRefinement(nn.Module):
             depth_logits = self.depth_controller(x.mean(dim=1))
             for _ in range(steps):
                 x = self._refine_once(x)
-            expected = torch.full((batch,), float(steps), device=x.device, dtype=torch.float32)
+            expected = torch.full(
+                (batch, x.shape[1]), float(steps), device=x.device, dtype=torch.float32
+            )
             return x, depth_logits, None, expected, steps
 
         if self.training:
             remaining = torch.ones(batch, 1, 1, device=x.device, dtype=x.dtype)
             accumulated = torch.zeros_like(x)
-            expected = torch.zeros(batch, device=x.device, dtype=torch.float32)
+            expected = torch.zeros(batch, x.shape[1], device=x.device, dtype=torch.float32)
             logits_per_step: list[Tensor] = []
             for step in range(steps):
                 x = self._refine_once(x)
-                halt_logit = self.depth_controller(x.mean(dim=1))[:, step]
+                # Halt decisions are token-local: future tokens cannot change
+                # an earlier token's computation-depth decision.
+                halt_logit = self.depth_controller(x)[:, :, step]
                 logits_per_step.append(halt_logit)
-                probability = torch.sigmoid(halt_logit).to(x.dtype).view(batch, 1, 1)
+                probability = torch.sigmoid(halt_logit).to(x.dtype).unsqueeze(-1)
                 if step == steps - 1:
                     weight = remaining
                     remaining = torch.zeros_like(remaining)
@@ -276,27 +280,27 @@ class AdaptiveRefinement(nn.Module):
                     weight = remaining * probability
                     remaining = remaining * (1.0 - probability)
                 accumulated = accumulated + weight * x
-                expected = expected + weight.reshape(batch).float() * float(step + 1)
-            return accumulated, torch.stack(logits_per_step, dim=1), expected.mean(), expected, steps
+                expected = expected + weight.squeeze(-1).float() * float(step + 1)
+            return accumulated, torch.stack(logits_per_step, dim=2), expected.mean(), expected, steps
 
-        active = torch.ones(batch, device=x.device, dtype=torch.bool)
-        expected = torch.zeros(batch, device=x.device, dtype=torch.float32)
+        active = torch.ones(batch, x.shape[1], device=x.device, dtype=torch.bool)
+        expected = torch.zeros(batch, x.shape[1], device=x.device, dtype=torch.float32)
         logits_per_step = []
         executed = 0
         for step in range(steps):
             candidate = self._refine_once(x)
-            halt_logit = self.depth_controller(candidate.mean(dim=1))[:, step]
+            halt_logit = self.depth_controller(candidate)[:, :, step]
             logits_per_step.append(halt_logit)
             halt_now = torch.sigmoid(halt_logit) >= halt_threshold
             if step == steps - 1:
                 halt_now = torch.ones_like(halt_now)
-            x = torch.where(active.view(batch, 1, 1), candidate, x)
+            x = torch.where(active.unsqueeze(-1), candidate, x)
             expected = expected + active.to(torch.float32)
             active = active & ~halt_now
             executed = step + 1
             if not bool(active.any()):
                 break
-        return x, torch.stack(logits_per_step, dim=1), None, expected, executed
+        return x, torch.stack(logits_per_step, dim=2), None, expected, executed
 
 
 def _hybrid_config_fingerprint(config: HybridConfig) -> str:
@@ -634,9 +638,11 @@ class HybridSuperBrain10M(nn.Module):
                 )
             x, next_anw_state, anw_diagnostics, retrieved_records = self.anw.encode_sequence(
                 x, anw_state, episodic_index=episodic_index,
-                latent_ticks=(
-                    refinement_steps_executed if c.adaptive_depth else reasoning_steps
-                ),
+                # ANW still receives the explicit shared tick budget. The
+                # ACT halt policy controls only the per-token refinement path;
+                # using a sequence-global executed maximum here would couple
+                # earlier ANW tokens to later-token difficulty.
+                latent_ticks=reasoning_steps,
             )
             prediction_residuals = torch.stack(
                 [item.prediction_residual for item in anw_diagnostics], dim=1
