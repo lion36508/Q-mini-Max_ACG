@@ -407,7 +407,14 @@ class FunctionalCognition(nn.Module):
         fast_delta = torch.matmul(torch.matmul(hidden, state.fast_left), state.fast_right)
         working = hidden + torch.tanh(self.fast_gain) * fast_delta
         if social_observations is not None:
-            working = working + torch.tanh(self.social_gate) * self.social_projection(social_summary).unsqueeze(1)
+            social_injection = torch.tanh(self.social_gate) * self.social_projection(social_summary)
+            # Supplied actor observations describe the current end of this
+            # chunk. Inject them only at its final token so earlier causal
+            # positions cannot see a later external observation.
+            working = torch.cat((
+                working[:, :-1],
+                working[:, -1:] + social_injection.unsqueeze(1),
+            ), dim=1)
 
         homeostasis = state.homeostasis.float()
         energy, surprise, coherence, curiosity = (
