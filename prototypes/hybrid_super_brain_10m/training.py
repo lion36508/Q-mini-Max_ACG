@@ -83,9 +83,9 @@ class DataManifest:
             raise ValueError("unsupported tokenized-data manifest schema")
         vocab_size = raw.get("vocab_size")
         pad_token_id = raw.get("pad_token_id")
-        if not isinstance(vocab_size, int) or vocab_size <= 8:
+        if not isinstance(vocab_size, int) or isinstance(vocab_size, bool) or vocab_size <= 8:
             raise ValueError("manifest vocab_size must be an integer greater than 8")
-        if not isinstance(pad_token_id, int) or not 0 <= pad_token_id < vocab_size:
+        if not isinstance(pad_token_id, int) or isinstance(pad_token_id, bool) or not 0 <= pad_token_id < vocab_size:
             raise ValueError("manifest pad_token_id is outside the vocabulary")
         dataset = raw.get("dataset")
         if not isinstance(dataset, dict):
@@ -173,7 +173,7 @@ class DataManifest:
 class TokenizedJsonlDataset(Dataset[dict[str, Tensor]]):
     """Strict pre-tokenized JSONL dataset; never crosses document boundaries.
 
-    Each non-empty line must be {"token_ids": [int, ...]}. Blocks overlap by
+    Each non-empty line must contain a unique document_id and token_ids list. Blocks overlap by
     one token so the next block continues next-token supervision correctly.
     Short final blocks are padded in inputs and masked with label -100.
     """
@@ -186,9 +186,11 @@ class TokenizedJsonlDataset(Dataset[dict[str, Tensor]]):
         vocab_size: int,
         pad_token_id: int,
     ) -> None:
-        if block_size < 2:
-            raise ValueError("block_size must be at least 2")
-        if vocab_size <= 8 or not 0 <= pad_token_id < vocab_size:
+        if not isinstance(block_size, int) or isinstance(block_size, bool) or block_size < 2:
+            raise ValueError("block_size must be an integer of at least 2")
+        if not isinstance(vocab_size, int) or isinstance(vocab_size, bool) or vocab_size <= 8:
+            raise ValueError("vocab_size must be an integer greater than 8")
+        if not isinstance(pad_token_id, int) or isinstance(pad_token_id, bool) or not 0 <= pad_token_id < vocab_size:
             raise ValueError("invalid vocabulary or pad token")
         self.path = Path(path).resolve()
         self.block_size = block_size
@@ -302,7 +304,9 @@ class StatefulBatcher:
             "generator_state": self.generator.get_state().clone(),
         }
 
-    def load_state_dict(self, state: dict[str, Any]) -> None:
+    def validate_state_dict(self, state: dict[str, Any]) -> None:
+        if not isinstance(state, dict):
+            raise ValueError("batcher state must be a dictionary")
         if state.get("dataset_fingerprint") != self.dataset.fingerprint:
             raise ValueError("batcher dataset fingerprint mismatch")
         if state.get("dataset_size") != len(self.dataset):
@@ -324,10 +328,13 @@ class StatefulBatcher:
             raise ValueError("batcher cursor is invalid")
         if not isinstance(generator_state, Tensor):
             raise ValueError("batcher generator state is missing")
-        self.generator.set_state(generator_state.cpu())
-        self.order = order.cpu().clone()
-        self.epoch = epoch
-        self.cursor = cursor
+
+    def load_state_dict(self, state: dict[str, Any]) -> None:
+        self.validate_state_dict(state)
+        self.generator.set_state(state["generator_state"].cpu())
+        self.order = state["order"].cpu().clone()
+        self.epoch = state["epoch"]
+        self.cursor = state["cursor"]
 
 
 @dataclass(frozen=True)
@@ -350,6 +357,19 @@ class TrainingConfig:
     save_every: int = 100
 
     def validate(self) -> None:
+        integer_fields = (
+            self.max_steps, self.batch_size, self.block_size, self.grad_accum_steps,
+            self.warmup_steps, self.reasoning_steps, self.seed, self.eval_every,
+            self.save_every,
+        )
+        if any(not isinstance(value, int) or isinstance(value, bool) for value in integer_fields):
+            raise ValueError("step counts, sizes, seed and intervals must be integers")
+        float_fields = (
+            self.learning_rate, self.weight_decay, self.beta1, self.beta2,
+            self.adam_eps, self.max_grad_norm,
+        )
+        if any(not math.isfinite(float(value)) for value in float_fields):
+            raise ValueError("optimizer settings must be finite")
         if self.max_steps <= 0 or self.batch_size <= 0 or self.block_size < 2:
             raise ValueError("max_steps/batch_size must be positive and block_size >= 2")
         if self.grad_accum_steps <= 0:
@@ -609,12 +629,15 @@ class PrototypeTrainer:
         self.scheduler.load_state_dict(payload["scheduler_state"])
         self.scaler.load_state_dict(payload.get("scaler_state", {}))
         self.global_step = global_step
+        batcher_state = payload.get("batcher_state")
         if batcher is not None:
-            batcher_state = payload.get("batcher_state")
             if not isinstance(batcher_state, dict):
                 raise ValueError("checkpoint has no batcher state to resume")
-            batcher.load_state_dict(batcher_state)
+            # Validate the data cursor before changing model or optimizer state.
+            batcher.validate_state_dict(batcher_state)
         random.setstate(payload["python_rng_state"])
+        if batcher is not None:
+            batcher.load_state_dict(batcher_state)
         torch.set_rng_state(payload["torch_rng_state"])
         cuda_state = payload.get("cuda_rng_state")
         if self.device.type == "cuda":
