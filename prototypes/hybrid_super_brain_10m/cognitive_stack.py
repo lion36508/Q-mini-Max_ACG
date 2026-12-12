@@ -210,6 +210,7 @@ class CognitiveDiagnostics:
     selected_branch: Tensor
     actor_beliefs: Tensor
     counterfactual_loss: Optional[Tensor]
+    social_prediction_loss: Optional[Tensor]
 
 
 class FunctionalCognition(nn.Module):
@@ -249,6 +250,7 @@ class FunctionalCognition(nn.Module):
         self.valence_projection = nn.Linear(4, d, bias=False)
         self.valence_gate = nn.Parameter(torch.zeros(()))
         self.social_encoder = nn.Linear(d, d)
+        self.social_predictor = nn.Sequential(nn.Linear(d, d), nn.Tanh(), nn.Linear(d, d))
         self.social_cell = nn.GRUCell(d, d)
         self.social_projection = nn.Linear(d, d, bias=False)
         self.social_gate = nn.Parameter(torch.zeros(()))
@@ -266,7 +268,7 @@ class FunctionalCognition(nn.Module):
         state: CognitiveSessionState,
         observations: Optional[Tensor],
         actor_mask: Optional[Tensor],
-    ) -> tuple[Tensor, Tensor]:
+    ) -> tuple[Tensor, Tensor, Optional[Tensor]]:
         batch = state.actor_beliefs.shape[0]
         actor_count = 0
         mask = None
@@ -289,6 +291,8 @@ class FunctionalCognition(nn.Module):
         # GRUCell invalidates autograd's saved tensor version during backward.
         belief_slots = []
         active_slots = []
+        social_loss_terms = []
+        social_loss_masks = []
         for actor in range(self.config.max_actors):
             previous = state.actor_beliefs[:, actor]
             previously_active = state.actor_active[:, actor]
@@ -296,6 +300,15 @@ class FunctionalCognition(nn.Module):
                 encoded = torch.tanh(self.social_encoder(observations[:, actor]))
                 updated = self.social_cell(encoded, previous)
                 actor_mask_column = mask[:, actor]
+                predicted_observation = self.social_predictor(previous)
+                prediction_error = F.smooth_l1_loss(
+                    predicted_observation, encoded.detach(), reduction="none"
+                ).mean(dim=-1)
+                belief_error = F.smooth_l1_loss(
+                    updated, encoded.detach(), reduction="none"
+                ).mean(dim=-1)
+                social_loss_terms.append(prediction_error + 0.1 * belief_error)
+                social_loss_masks.append(actor_mask_column)
                 next_belief = torch.where(actor_mask_column[:, None], updated, previous)
                 next_active = previously_active | actor_mask_column
             else:
@@ -305,7 +318,15 @@ class FunctionalCognition(nn.Module):
             active_slots.append(next_active)
         beliefs = torch.stack(belief_slots, dim=1)
         active = torch.stack(active_slots, dim=1)
-        return beliefs, active
+        social_prediction_loss = None
+        if social_loss_terms:
+            terms = torch.stack(social_loss_terms, dim=1)
+            loss_mask = torch.stack(social_loss_masks, dim=1)
+            if loss_mask.any():
+                social_prediction_loss = (
+                    terms * loss_mask.to(terms.dtype)
+                ).sum() / loss_mask.sum().to(terms.dtype)
+        return beliefs, active, social_prediction_loss
 
     def forward(
         self,
@@ -362,7 +383,7 @@ class FunctionalCognition(nn.Module):
             ):
                 raise ValueError("outcome feedback tensors must be finite and share the model device")
 
-        actor_beliefs, actor_active = self._update_social(
+        actor_beliefs, actor_active, social_prediction_loss = self._update_social(
             state, social_observations, social_actor_mask
         )
         actor_weights = actor_active.to(actor_beliefs.dtype)
@@ -603,5 +624,6 @@ class FunctionalCognition(nn.Module):
             selected_branch=selected_branch,
             actor_beliefs=actor_beliefs,
             counterfactual_loss=counterfactual_loss,
+            social_prediction_loss=social_prediction_loss,
         )
         return focused, next_state, diagnostics
