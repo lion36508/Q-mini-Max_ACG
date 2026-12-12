@@ -94,6 +94,11 @@ class TestReproducibleTraining(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "SHA-256"):
             DataManifest.load(self.manifest_path)
 
+    def test_tokenizer_hash_mismatch_is_rejected(self):
+        self.tokenizer_path.write_text('{"type":"changed-tokenizer"}', encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "tokenizer file SHA-256"):
+            DataManifest.load(self.manifest_path)
+
     def test_token_dataset_preserves_document_boundaries_and_masks_padding(self):
         self.assertGreaterEqual(self.train.document_count, 3)
         for item in self.train:
@@ -135,6 +140,16 @@ class TestReproducibleTraining(unittest.TestCase):
         actual = batcher_b.next_batch()
         self.assertTrue(torch.equal(expected["input_ids"], actual["input_ids"]))
         self.assertTrue(torch.equal(expected["labels"], actual["labels"]))
+
+    def test_batcher_rejects_corrupt_cursor_without_mutating_current_state(self):
+        batcher = StatefulBatcher(self.train, batch_size=2, seed=12)
+        before = batcher.state_dict()
+        invalid = dict(before)
+        invalid["cursor"] = len(self.train) + 1
+        with self.assertRaisesRegex(ValueError, "cursor"):
+            batcher.load_state_dict(invalid)
+        self.assertEqual(batcher.cursor, before["cursor"])
+        self.assertTrue(torch.equal(batcher.order, before["order"]))
 
     def test_train_step_updates_model_and_validation_is_finite(self):
         torch.manual_seed(17)
@@ -191,6 +206,38 @@ class TestReproducibleTraining(unittest.TestCase):
                 torch.allclose(expected, model_b.state_dict()[key], atol=1e-7, rtol=1e-7),
                 msg=f"resumed parameter mismatch: {key}",
             )
+
+    def test_anw_enabled_trainer_updates_workspace_and_prediction_head(self):
+        values = self.config()
+        model_config = HybridConfig(
+            **{
+                **values.__dict__,
+                "enable_anw": True,
+                "anw_local_window": 4,
+                "anw_workspace_slots": 2,
+                "anw_specialists": 3,
+                "anw_specialist_top_k": 2,
+                "anw_max_reasoning_ticks": 2,
+            }
+        )
+        config = TrainingConfig(
+            max_steps=3, batch_size=2, block_size=8, grad_accum_steps=1,
+            learning_rate=1e-3, warmup_steps=1, reasoning_steps=2,
+            precision="none", seed=3, eval_every=0, save_every=0,
+        )
+        model = HybridSuperBrain10M(model_config)
+        trainer = PrototypeTrainer(
+            model, config, device="cpu",
+            manifest_sha256=self.manifest.manifest_sha256,
+            tokenizer_sha256=self.tokenizer_hash,
+        )
+        batcher = StatefulBatcher(self.train, batch_size=2, seed=3)
+        metrics = trainer.train_step(batcher)
+        self.assertTrue(metrics["optimizer_step_applied"])
+        self.assertIsNotNone(model.anw)
+        self.assertIsNotNone(model.anw.world_predictor[0].weight.grad)
+        self.assertTrue(torch.isfinite(model.anw.world_predictor[0].weight.grad).all())
+        self.assertGreater(model.parameter_count(), 0)
 
     def test_checkpoint_rejects_manifest_or_model_config_mismatch(self):
         torch.manual_seed(4)
