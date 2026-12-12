@@ -11,7 +11,8 @@ ablations demonstrate value.
 
 The vector sandbox maintains latent workspace z, momentum p, a slow self
 summary, fixed-shape fast associative memory, bounded episodic records, bounded
-actor-conditioned estimates, four scalar modulators and homeostatic controls.
+actor-conditioned estimates, four scalar modulators, homeostatic controls,
+a bounded attention-schema focus controller and finite counterfactual latent rollouts.
 The environment, actor observations, evidence verifier, compute meter and
 scheduler remain external. The code does not own a background task or action
 channel.
@@ -39,7 +40,17 @@ channel.
    its threshold is crossed, the module asks the caller for candidates or ranks
    a supplied candidate pool by vector novelty. It has no language-question
    generator or environment-exploration authority.
-7. Equilibrium Propagation: the small output layer uses energy
+7. Attention schema: a bounded focus vector is updated from the current
+   target. A focus perturbation is permitted only after at least one prior
+   position exists, residual remains high while movement stagnates, and the
+   configured escape cap has not been reached. This is a heuristic, not proof
+   of self-awareness or guaranteed escape from local minima.
+8. Counterfactual rollouts: a finite number of latent trajectories is
+   simulated with real fast memory held frozen. Each branch is scored by
+   prediction residual, target mismatch and momentum cost; normalized
+   softmax weights fuse the endpoints. It is not an exact path integral, and
+   no trained world-model calibration is implied.
+9. Equilibrium Propagation: the small output layer uses energy
    E(s;W,x)=0.5||s-(Wx+b)||² and target cost C(s,y)=0.5||s-y||². Its free
    equilibrium is s0=Wx+b; its nudged equilibrium is
    s_beta=(s0+beta*y)/(1+beta). The update uses
@@ -72,6 +83,10 @@ must provide compute cost and any rest credit.
 
 ## Validation gates before any integration
 
+- Compare the attention-schema focus controller with a no-schema baseline and
+  report bounded escape counts, false-trap rates and task outcomes.
+- Compare counterfactual rollouts against one-branch/no-branch baselines at
+  matched compute, and report model-prediction calibration and branch diversity.
 - Compare modulators against fixed-seed ablations and show each scalar changes
   a measurable policy outcome rather than just its log value.
 - Measure reflex exact-hit precision, false-hit rate, cache-key cost and end-to-end
