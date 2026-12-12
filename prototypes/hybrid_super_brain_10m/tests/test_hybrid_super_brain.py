@@ -57,11 +57,17 @@ class TestHybridSuperBrain(unittest.TestCase):
         torch.manual_seed(21)
         model = HybridSuperBrain10M(self._integrated_config())
         ids = torch.randint(0, model.config.vocab_size, (2, 7))
-        out = model(ids, labels=ids, use_cache=True)
+        out = model(ids, labels=ids, use_cache=True, reasoning_steps=2)
         self.assertEqual(tuple(out.logits.shape), (2, 7, model.config.vocab_size))
         self.assertTrue(torch.isfinite(out.loss))
+        self.assertTrue(torch.isfinite(out.language_loss))
+        self.assertTrue(torch.isfinite(out.prediction_loss))
+        self.assertTrue(torch.allclose(
+            out.loss,
+            out.language_loss + model.config.anw_prediction_loss_weight * out.prediction_loss,
+        ))
         self.assertIsNotNone(out.anw_state)
-        self.assertEqual(out.anw_state.tick_count, 7)
+        self.assertEqual(out.anw_state.tick_count, 14)
         self.assertEqual(len(out.anw_diagnostics), 7)
         self.assertEqual(out.anw_state.attention_key_cache.shape[-2], 3)
         self.assertEqual(model.parameter_count(), sum(p.numel() for p in model.parameters()))
@@ -69,11 +75,18 @@ class TestHybridSuperBrain(unittest.TestCase):
         for parameter in (
             model.anw.local_attention.qkv.weight,
             model.anw.workspace.experts[0][0].weight,
+            model.anw.world_predictor[0].weight,
             model.anw_fusion[0].weight,
             model.anw_gate.weight,
         ):
             self.assertIsNotNone(parameter.grad)
             self.assertTrue(torch.isfinite(parameter.grad).all())
+
+    def test_integrated_anw_respects_latent_tick_budget(self):
+        model = HybridSuperBrain10M(self._integrated_config())
+        ids = torch.randint(0, model.config.vocab_size, (1, 5))
+        with self.assertRaisesRegex(ValueError, "configured ANW latent tick budget"):
+            model(ids, reasoning_steps=4)
 
     def test_integrated_anw_causal_future_isolation(self):
         torch.manual_seed(22)
@@ -117,6 +130,8 @@ class TestHybridSuperBrain(unittest.TestCase):
         ids = torch.randint(0, model.config.vocab_size, (1, 3))
         out = model(ids, episodic_index=bank)
         self.assertEqual(len(out.retrieved_records), 3)
+        self.assertIsNone(out.loss)
+        self.assertTrue(torch.isfinite(out.prediction_loss))
         self.assertEqual(
             out.retrieved_records[0][0][0][0].payload,
             "Exact remembered source.",
