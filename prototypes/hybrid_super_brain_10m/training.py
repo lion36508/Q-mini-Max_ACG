@@ -471,6 +471,8 @@ class PrototypeTrainer:
             # Compatibility fallback for older PyTorch versions.
             self.scaler = torch.cuda.amp.GradScaler(enabled=self.use_scaler)
         self.global_step = 0
+        # Persisted across restart so resumed runs never forget their best checkpoint.
+        self.best_validation_loss = math.inf
 
     def _autocast(self):
         if not self.use_autocast:
@@ -662,6 +664,10 @@ class PrototypeTrainer:
             "scheduler_state": self.scheduler.state_dict(),
             "scaler_state": self.scaler.state_dict(),
             "global_step": self.global_step,
+            "best_validation_loss": (
+                float(self.best_validation_loss)
+                if math.isfinite(self.best_validation_loss) else None
+            ),
             "batcher_state": None if batcher is None else batcher.state_dict(),
             "python_rng_state": random.getstate(),
             "torch_rng_state": torch.get_rng_state(),
@@ -710,6 +716,18 @@ class PrototypeTrainer:
         global_step = payload.get("global_step")
         if not isinstance(global_step, int) or isinstance(global_step, bool) or not 0 <= global_step <= self.config.max_steps:
             raise ValueError("checkpoint global_step is invalid")
+        saved_best_validation = payload.get("best_validation_loss")
+        if saved_best_validation is None:
+            best_validation_loss = math.inf  # Backward-compatible with schema-1 checkpoints.
+        elif (
+            isinstance(saved_best_validation, (int, float))
+            and not isinstance(saved_best_validation, bool)
+            and math.isfinite(float(saved_best_validation))
+            and float(saved_best_validation) >= 0.0
+        ):
+            best_validation_loss = float(saved_best_validation)
+        else:
+            raise ValueError("checkpoint best_validation_loss is invalid")
         batcher_state = payload.get("batcher_state")
         if batcher is not None:
             if not isinstance(batcher_state, dict):
@@ -737,6 +755,7 @@ class PrototypeTrainer:
         self.scheduler.load_state_dict(payload["scheduler_state"])
         self.scaler.load_state_dict(payload.get("scaler_state", {}))
         self.global_step = global_step
+        self.best_validation_loss = best_validation_loss
         if batcher is not None:
             batcher.load_state_dict(batcher_state)
         random.setstate(python_rng_state)
