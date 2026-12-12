@@ -23,24 +23,35 @@ class TestReproducibleTraining(unittest.TestCase):
         self.train_path = self.root / "train.jsonl"
         self.validation_path = self.root / "validation.jsonl"
         self.train_path.write_text(
-            "\n".join(json.dumps({"token_ids": row}) for row in (
+            "\n".join(json.dumps({"document_id": f"train-{i}", "token_ids": row}) for i, row in enumerate((
                 [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
                 [12, 13, 14, 15, 16, 17, 18],
                 [19, 20, 21, 22, 23, 24],
-            )) + "\n",
+            ))) + "\n",
             encoding="utf-8",
         )
         self.validation_path.write_text(
-            json.dumps({"token_ids": [1, 3, 5, 7, 9, 11, 13, 15]}) + "\n",
+            json.dumps({"document_id": "validation-1", "token_ids": [1, 3, 5, 7, 9, 11, 13, 15]}) + "\n",
             encoding="utf-8",
         )
-        self.tokenizer_hash = hashlib.sha256(b"test-tokenizer-v1").hexdigest()
+        self.tokenizer_path = self.root / "tokenizer.json"
+        self.tokenizer_path.write_text('{"type":"test-tokenizer"}', encoding="utf-8")
+        self.tokenizer_hash = sha256_file(self.tokenizer_path)
         self.manifest_path = self.root / "manifest.json"
         self.manifest_path.write_text(json.dumps({
             "schema_version": 1,
             "vocab_size": 32,
             "pad_token_id": 0,
-            "tokenizer_sha256": self.tokenizer_hash,
+            "dataset": {
+                "name": "synthetic-unit-test",
+                "source": "local:test-fixture",
+                "revision": "fixture-v1",
+                "license": "CC0-1.0",
+                "retrieval_date": "2026-12-12",
+                "privacy_review": "synthetic data; no personal information",
+                "split_method": "disjoint document IDs",
+            },
+            "tokenizer": {"path": "tokenizer.json", "sha256": self.tokenizer_hash},
             "files": {
                 "train": {"path": "train.jsonl", "sha256": sha256_file(self.train_path)},
                 "validation": {"path": "validation.jsonl", "sha256": sha256_file(self.validation_path)},
@@ -69,6 +80,8 @@ class TestReproducibleTraining(unittest.TestCase):
 
     def test_manifest_verifies_separate_data_files_and_tokenizer_fingerprint(self):
         self.assertEqual(self.manifest.vocab_size, 32)
+        self.assertEqual(self.manifest.dataset_license, "CC0-1.0")
+        self.assertEqual(self.manifest.tokenizer_path, self.tokenizer_path)
         self.assertNotEqual(self.manifest.train_path, self.manifest.validation_path)
         self.assertEqual(len(self.manifest.manifest_sha256), 64)
         self.assertGreater(len(self.train), 1)
@@ -98,6 +111,19 @@ class TestReproducibleTraining(unittest.TestCase):
             if item["labels"][0].item() == first_doc[7]
         ]
         self.assertTrue(matching)
+
+    def test_train_validation_document_id_overlap_is_rejected(self):
+        self.validation_path.write_text(
+            json.dumps({"document_id": "train-0", "token_ids": [2, 4, 6, 8, 10]}) + "\n",
+            encoding="utf-8",
+        )
+        # Update file hashes so this checks split leakage rather than tampering.
+        raw = json.loads(self.manifest_path.read_text(encoding="utf-8"))
+        raw["files"]["validation"]["sha256"] = sha256_file(self.validation_path)
+        self.manifest_path.write_text(json.dumps(raw), encoding="utf-8")
+        manifest = DataManifest.load(self.manifest_path)
+        with self.assertRaisesRegex(ValueError, "document leakage"):
+            build_datasets(manifest, block_size=8)
 
     def test_batcher_state_restores_exact_next_batch(self):
         batcher_a = StatefulBatcher(self.train, batch_size=2, seed=123)
@@ -186,7 +212,7 @@ class TestReproducibleTraining(unittest.TestCase):
 
     def test_invalid_token_id_and_invalid_json_fail_closed(self):
         bad_path = self.root / "bad.jsonl"
-        bad_path.write_text(json.dumps({"token_ids": [1, 2, 32]}) + "\n", encoding="utf-8")
+        bad_path.write_text(json.dumps({"document_id": "bad-1", "token_ids": [1, 2, 32]}) + "\n", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "invalid token IDs"):
             TokenizedJsonlDataset(
                 bad_path, block_size=8, vocab_size=32, pad_token_id=0
