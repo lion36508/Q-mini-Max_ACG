@@ -2,7 +2,7 @@
 from __future__ import annotations
 from dataclasses import dataclass
 import torch
-from torch import Tensor
+from torch import Tensor,nn
 
 @dataclass(frozen=True)
 class InteroceptionOutput:
@@ -17,9 +17,10 @@ class InteroceptionOutput:
     relief_proxy:Tensor
     frustration_proxy:Tensor
 
-class InteroceptionEngine:
+class InteroceptionEngine(nn.Module):
     def __init__(self,*,prediction_weight:float=1.0,integrity_weight:float=2.0,risk_weight:float=1.0,
                  pain_threshold:float=0.5,stuck_threshold:float=1e-3):
+        super().__init__()
         if min(prediction_weight,integrity_weight,risk_weight)<0 or pain_threshold<0 or stuck_threshold<0:
             raise ValueError("weights and thresholds must be non-negative")
         self.prediction_weight,self.integrity_weight,self.risk_weight=prediction_weight,integrity_weight,risk_weight
