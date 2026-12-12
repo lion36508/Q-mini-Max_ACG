@@ -155,3 +155,10 @@ The prototype includes unit tests, a CPU smoke test, a latency benchmark and a [
 The final Q-mini Max target is approximately **2B parameters**. Its proposed architecture combines fixed-window causal attention, indexed Top-K episodic retrieval, a bounded global workspace, predictive/event-driven conditional compute, versioned five-symbol low-bit weights, fast context-local plasticity, exact arithmetic and a causal world model.
 
 Compute-in-memory and neuromorphic silicon are future hardware co-design targets, not capabilities of the current GPU prototype. See [Q-mini Max 2B — Neural Physics and Energy Architecture](docs/QMINI_MAX_2B_PHYSICS_STACK.md). Theoretical savings from different layers must not be multiplied as if they were independent.
+
+
+## Autonomous Neural Workspace (ANW)
+
+Q-mini Max's 2B cognitive architecture has a dedicated [ANW integration contract](docs/AUTONOMOUS_NEURAL_WORKSPACE.md). It defines prompt-free latent System-2 refinement, a competitive global workspace, predictive-residual/self-state monitoring, salience-gated episodic retrieval and a scheduled, budget-bounded idle heartbeat.
+
+The contract also identifies required corrections before implementation: dense masking is not sparse attention; Top-K after a full memory scan is not sublinear retrieval; confidence needs calibration; exact source records must never be overwritten by vector consolidation; and heartbeat must be explicitly scheduled and budgeted. ANW is a functional cognitive architecture proposal, not a consciousness claim.

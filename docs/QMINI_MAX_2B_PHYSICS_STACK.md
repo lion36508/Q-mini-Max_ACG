@@ -127,3 +127,12 @@ A document or prototype does not equal a trained model. Each stage needs an exec
 - [High-accuracy memristor CIM strategies (2026)](https://www.nature.com/articles/s41563-026-02600-y)
 - [CIM ADC energy bottlenecks (2026)](https://www.nature.com/articles/s41467-025-65233-w)
 - [Brain energy use](https://www.ncbi.nlm.nih.gov/books/NBK551718/)
+
+
+## 10. Autonomous Neural Workspace (ANW)
+
+ANW defines the internal latent-thinking control plane for the 2B model: specialist proposal competition, a bounded global workspace, predictive next-state residuals, a metacognitive self-state, adaptive continue/answer/abstain control, salience-gated episodic recall and a scheduled idle replay tick.
+
+Intermediate thoughts remain latent and are not emitted as a text chain-of-thought. Active mode begins from an external observation; idle mode is a scheduler-triggered bounded replay operation, not an unbounded always-on process. See [AUTONOMOUS_NEURAL_WORKSPACE.md](AUTONOMOUS_NEURAL_WORKSPACE.md) for equations, code audit and tests.
+
+Do not claim O(NW) for dense T x T scores with a mask, sublinear retrieval after a full memory scan, full variational free energy from plain MSE, or calibrated certainty from an untrained confidence gate.
