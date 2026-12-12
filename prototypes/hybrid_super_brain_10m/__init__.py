@@ -1,9 +1,17 @@
-"""Hybrid Super-Brain 10M research prototype."""
+"""Hybrid Super-Brain 10M and ANW research prototype."""
 from .alu import ExactALU, ALULimitError
+from .anw import (
+    ANWConfig, ANWCore, ANWSessionState, BoundedEpisodicIndex,
+    ConfidenceCalibrator, SlidingWindowCausalAttention,
+    request_heartbeat_tick,
+)
 from .memory import ExactHippocampus, RationalMemoryGate, MemoryConflictError
 from .model import HybridConfig, HybridSuperBrain10M, five_symbol_ste
 
 __all__ = [
     "ExactALU", "ALULimitError", "ExactHippocampus", "RationalMemoryGate",
-    "MemoryConflictError", "HybridConfig", "HybridSuperBrain10M", "five_symbol_ste",
+    "MemoryConflictError", "HybridConfig", "HybridSuperBrain10M",
+    "five_symbol_ste", "ANWConfig", "ANWCore", "ANWSessionState",
+    "BoundedEpisodicIndex", "ConfidenceCalibrator",
+    "SlidingWindowCausalAttention", "request_heartbeat_tick",
 ]
