@@ -278,6 +278,8 @@ class HybridInferenceState:
                     or key.shape[3] != head_dim
                 ):
                     raise ValueError(f"GQA cache layer {layer_index} shape is incompatible")
+                if key.shape[0] <= 0 or key.device != value.device or key.dtype != value.dtype:
+                    raise ValueError(f"GQA cache layer {layer_index} batch/device/dtype is invalid")
                 if batch_size is None:
                     batch_size = key.shape[0]
                 elif batch_size != key.shape[0]:
@@ -304,8 +306,11 @@ class HybridInferenceState:
             raise ValueError("ANW self-state shape is incompatible with workspace")
         if batch_size is not None and state.workspace.shape[0] != batch_size:
             raise ValueError("GQA and ANW cache batch sizes do not match")
-        if not isinstance(state.tick_count, int) or state.tick_count < 0:
-            raise ValueError("ANW tick_count is invalid")
+        if (
+            not isinstance(state.tick_count, int) or isinstance(state.tick_count, bool)
+            or state.tick_count < self.consumed_tokens
+        ):
+            raise ValueError("ANW tick_count is invalid or behind consumed token count")
         if not torch.isfinite(state.workspace).all() or not torch.isfinite(state.self_state).all():
             raise ValueError("ANW state contains non-finite values")
         key_cache, value_cache = state.attention_key_cache, state.attention_value_cache
@@ -386,6 +391,8 @@ class HybridInferenceState:
         if payload.get("config_sha256") != _hybrid_config_fingerprint(config):
             raise ValueError("inference state model configuration fingerprint mismatch")
         raw_cache = payload.get("past_key_values")
+        if raw_cache is not None and not isinstance(raw_cache, (tuple, list)):
+            raise ValueError("GQA inference cache must be a sequence of key/value pairs")
         cache = None if raw_cache is None else tuple(
             (pair[0], pair[1]) for pair in raw_cache
             if isinstance(pair, (tuple, list)) and len(pair) == 2
