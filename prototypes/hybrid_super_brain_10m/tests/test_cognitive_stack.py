@@ -118,6 +118,29 @@ class TestFunctionalCognition(unittest.TestCase):
             diagnostics.actor_beliefs, next_state.actor_beliefs
         ))
 
+    def test_social_belief_prediction_has_a_direct_supervised_signal(self):
+        stack = FunctionalCognition(self.config()).train()
+        state = stack.initial_state(2, device=torch.device("cpu"), dtype=torch.float32)
+        hidden = torch.randn(2, 4, 16)
+        social = torch.randn(2, 3, 16)
+        _, _, diagnostics = stack(
+            hidden, state, social_observations=social,
+            social_actor_mask=torch.tensor([
+                [True, True, False],
+                [True, False, True],
+            ]),
+        )
+        self.assertTrue(torch.isfinite(diagnostics.social_prediction_loss))
+        diagnostics.social_prediction_loss.backward()
+        for parameter in (
+            stack.social_predictor[0].weight,
+            stack.social_cell.weight_ih,
+            stack.social_encoder.weight,
+        ):
+            self.assertIsNotNone(parameter.grad)
+            self.assertTrue(torch.isfinite(parameter.grad).all())
+            self.assertGreater(float(parameter.grad.abs().sum().detach()), 0.0)
+
     def test_fast_weights_require_explicit_feedback_are_bounded_and_rollbackable(self):
         stack = FunctionalCognition(self.config()).eval()
         initial = stack.initial_state(1, device=torch.device("cpu"), dtype=torch.float32)
