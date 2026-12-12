@@ -43,6 +43,8 @@ proof that a prediction is correct.
 | Theory of Mind | Actor-keyed and isolated belief vectors updated only from explicit actor observations | A small state estimator, not access to another person's actual intentions |
 | Sleep / pruning | Explicit rest-scheduler call, fast-memory threshold pruning and bounded episodic-record decay/removal | No background heartbeat, circadian clock, biological NREM/REM, automatic energy creation or model-weight pruning |
 | Epistemic curiosity | Boredom-like control variable plus a bounded candidate-selection request | It does not invent semantic questions; caller/environment supplies candidates |
+| Attention schema / trap escape | Bounded focus summary, residual-and-stagnation check, and capped focus perturbation | A heuristic controller; it must beat a no-schema baseline on held-out tasks |
+| Counterfactual planning | Three bounded latent rollouts by default, with frozen real memory and softmax action weighting | A finite rollout heuristic, not an exact path integral or a learned calibrated world model |
 | Equilibrium Propagation | Two-phase free/nudged equilibrium update for a tiny quadratic energy model, plus a fast-memory update in the wrapper | Demonstration only: it does not prove EP for the whole recurrent system and does not directly train discrete five-symbol codes |
 
 ## Corrected numerical contracts
@@ -63,6 +65,6 @@ No language model, tokenizer, real-world action policy, training dataset, traine
 
 ## Test coverage
 
-The unit tests check five-symbol integer arithmetic against an integer oracle, memory correction and separate decay/write-strength controls, verified reflex eligibility, fail-closed output gating, actor-state isolation, explicit curiosity candidate requirements, damped-oscillator stability, branch weights and a two-phase EP loss-decrease fixture.
+The unit tests check five-symbol integer arithmetic against an integer oracle, memory correction and separate decay/write-strength controls, verified reflex eligibility, fail-closed output gating, actor-state isolation, explicit curiosity candidate requirements, bounded attention escape, frozen-memory counterfactual rollouts, damped-oscillator stability, branch weights, EP loss reduction and EP gradient parity with the analytic quadratic gradient.
 
 Passing these tests establishes only that the tested reference contracts behave as specified. It does not establish task quality, biological fidelity, hallucination elimination, energy savings or production readiness.
