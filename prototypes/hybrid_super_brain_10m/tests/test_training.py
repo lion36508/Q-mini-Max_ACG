@@ -119,6 +119,30 @@ class TestReproducibleTraining(unittest.TestCase):
         ]
         self.assertTrue(matching)
 
+    def test_tokenized_dataset_uses_compact_offset_index_and_on_demand_reads(self):
+        self.assertFalse(hasattr(self.train, "examples"))
+        self.assertEqual(self.train._line_offsets.itemsize, 8)
+        self.assertEqual(self.train._token_starts.itemsize, 8)
+        self.assertEqual(self.train._chunk_lengths.itemsize, 8)
+        self.assertEqual(len(self.train._line_offsets), len(self.train))
+        # Repeated random access returns identical content without caching tensors.
+        index = len(self.train) - 1
+        first = self.train[index]
+        second = self.train[index]
+        self.assertTrue(torch.equal(first["input_ids"], second["input_ids"]))
+        self.assertTrue(torch.equal(first["labels"], second["labels"]))
+
+    def test_dataset_detects_source_mutation_after_indexing(self):
+        dataset = TokenizedJsonlDataset(
+            self.train_path, block_size=8, vocab_size=32, pad_token_id=0
+        )
+        self.train_path.write_text(
+            self.train_path.read_text(encoding="utf-8") + "\n",
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(RuntimeError, "changed after indexing"):
+            dataset[0]
+
     def test_train_validation_document_id_overlap_is_rejected(self):
         self.validation_path.write_text(
             json.dumps({"document_id": "train-0", "token_ids": [2, 4, 6, 8, 10]}) + "\n",
