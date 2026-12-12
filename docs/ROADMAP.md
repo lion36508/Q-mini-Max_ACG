@@ -89,3 +89,18 @@ A checkbox is marked complete only with a linked commit, test report, benchmark,
 - [ ] Publish p50/p95 latency, throughput, energy, memory and task quality at matched settings.
 
 The consciousness program and performance scorecard are documented in `docs/CONSCIOUSNESS_RESEARCH_PROGRAM.md` and `docs/PERFORMANCE_AND_ENERGY_ARCHITECTURE.md`.
+
+
+## Stage 1A — Hybrid Super-Brain 10M engineering test-bed
+
+- [x] Implement causal GQA/SDPA prototype with RoPE and KV-cache path.
+- [x] Add exact SQLite-backed UTF-8 key/value memory, checksum and conflict protection.
+- [x] Add bounded rational memory gate and exact ALU interface.
+- [x] Add shared-weight 1–4 step latent refinement and optional five-symbol STE ablation.
+- [x] Add causal, cache-equivalence, gradient, memory and ALU unit tests.
+- [x] Add Colab smoke-test notebook and reproducible latency benchmark.
+- [ ] Run the new prototype CI on GitHub.
+- [ ] Run the Colab notebook on a GPU and record the actual device/runtime metrics.
+- [ ] Compare against the attention-free QZ1 baseline at matched parameter count and task quality.
+
+The 10M test-bed is an internal architecture experiment. It does not replace the 50M EVO-Core primary target.
