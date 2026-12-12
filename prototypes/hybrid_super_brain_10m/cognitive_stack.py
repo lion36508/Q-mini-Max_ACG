@@ -267,30 +267,44 @@ class FunctionalCognition(nn.Module):
         observations: Optional[Tensor],
         actor_mask: Optional[Tensor],
     ) -> tuple[Tensor, Tensor]:
-        beliefs = state.actor_beliefs.clone()
-        active = state.actor_active.clone()
-        batch = beliefs.shape[0]
+        batch = state.actor_beliefs.shape[0]
+        actor_count = 0
+        mask = None
         if observations is not None:
             if observations.ndim != 3 or observations.shape[0] != batch:
                 raise ValueError("social_observations must have shape [batch, actors, d_model]")
             actor_count = observations.shape[1]
             if not 1 <= actor_count <= self.config.max_actors or observations.shape[2] != self.config.d_model:
                 raise ValueError("social_observations actor/d_model dimensions are invalid")
-            if observations.device != beliefs.device or not torch.isfinite(observations).all():
+            if observations.device != state.actor_beliefs.device or not torch.isfinite(observations).all():
                 raise ValueError("social_observations must be finite and share the model device")
             if actor_mask is None:
-                mask = torch.ones(batch, actor_count, device=beliefs.device, dtype=torch.bool)
+                mask = torch.ones(batch, actor_count, device=state.actor_beliefs.device, dtype=torch.bool)
             else:
                 if actor_mask.shape != (batch, actor_count) or actor_mask.dtype != torch.bool:
                     raise ValueError("social_actor_mask must be bool with shape [batch, actors]")
-                mask = actor_mask.to(device=beliefs.device)
-            for actor in range(actor_count):
+                mask = actor_mask.to(device=state.actor_beliefs.device)
+
+        # Build new actor slots functionally. Mutating a view that was fed to
+        # GRUCell invalidates autograd's saved tensor version during backward.
+        belief_slots = []
+        active_slots = []
+        for actor in range(self.config.max_actors):
+            previous = state.actor_beliefs[:, actor]
+            previously_active = state.actor_active[:, actor]
+            if observations is not None and actor < actor_count:
                 encoded = torch.tanh(self.social_encoder(observations[:, actor]))
-                updated = self.social_cell(encoded, beliefs[:, actor])
-                beliefs[:, actor] = torch.where(mask[:, actor, None], updated, beliefs[:, actor])
-                active[:, actor] = active[:, actor] | mask[:, actor]
-        weights = active.to(beliefs.dtype)
-        summary = (beliefs * weights.unsqueeze(-1)).sum(dim=1) / weights.sum(dim=1, keepdim=True).clamp_min(1.0)
+                updated = self.social_cell(encoded, previous)
+                actor_mask_column = mask[:, actor]
+                next_belief = torch.where(actor_mask_column[:, None], updated, previous)
+                next_active = previously_active | actor_mask_column
+            else:
+                next_belief = previous
+                next_active = previously_active
+            belief_slots.append(next_belief)
+            active_slots.append(next_active)
+        beliefs = torch.stack(belief_slots, dim=1)
+        active = torch.stack(active_slots, dim=1)
         return beliefs, active
 
     def forward(
