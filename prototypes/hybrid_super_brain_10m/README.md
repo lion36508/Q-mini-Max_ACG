@@ -15,6 +15,7 @@
 - Bounded exact arithmetic using `Fraction`, without `eval` or arbitrary code execution.
 - ANW runtime primitives: explicit per-session state, bounded O(T·W) local causal attention, exact specialist top-k, calibrated-confidence abstention, bounded exact-payload episodic retrieval, and scheduler-authorized single-tick replay.
 - Connected ANW sequence path: each token passes through local causal attention, then bounded recurrent workspace updates; optional episodic retrieval returns exact source records and feeds a separate latent memory context into the workspace. Its rolling W−1 attention KV cache is part of the caller-owned session state, supports save/resume between chunks, and is checked against one-shot sequence processing.
+- Optional single-model fusion: set `HybridConfig(enable_anw=True, ...)` to place ANW inside the same `HybridSuperBrain10M` forward path, sharing the token embedding and language-model output head. Per-token workspace/self-state traces are fused at the matching token position to preserve causal isolation; no second dialogue agent is introduced.
 - CPU tests for causal isolation, cache equivalence, state persistence/isolation, episodic immutability, calibration gates, finite gradients and arithmetic.
 
 ## Default size
@@ -36,6 +37,7 @@ Colab notebook: [Hybrid-Super-Brain-10M-Smoke-Test.ipynb](colab/Hybrid-Super-Bra
 ## Limits
 
 - Random-token smoke tests do not teach language, reasoning or fact extraction.
+- The legacy `HybridConfig()` defaults to `enable_anw=False` for backward compatibility. The ANW-integrated variant is opt-in and has a larger parameter count; use `parameter_count()` on the instantiated model rather than reusing the base-model count.
 - The sliding-window ANW kernel avoids a dense T×T score matrix, but it is an unfused correctness reference with O(B·H·T·W·D_head) temporary activation storage. It is not claimed to be faster than FlashAttention/FlexAttention. Its rolling cache only preserves the local attention window; it is not an unlimited long-term context store.
 - Episodic retrieval scans a hard-capped vector bank in O(M·d); this is bounded search, not a sublinear ANN index.
 - The current sequence-to-memory adapter queries the capped index synchronously on CPU; accelerator-scale retrieval needs a separately profiled device-resident or ANN index.
