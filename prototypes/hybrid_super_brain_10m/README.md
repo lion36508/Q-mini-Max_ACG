@@ -41,7 +41,7 @@ python train.py \
   --device auto
 ~~~
 
-To resume, pass --resume-from with the exact saved checkpoint path and reuse the same manifest, tokenizer, model configuration and training configuration. Checkpoints include model, optimizer, scheduler, scaler, Python/CPU/CUDA RNG states and the deterministic batch-order cursor; mismatched hashes/configurations are rejected. Save uses a temporary file and atomic replacement. Checkpoints contain Python-pickled optimizer state: load only files from trusted sources.
+To resume, pass --resume-from with the exact saved checkpoint path and reuse the same manifest, tokenizer, model configuration and training configuration. Checkpoints include model, optimizer, scheduler, scaler, Python/CPU/CUDA RNG states and the deterministic batch-order cursor; mismatched hashes/configurations are rejected. Save uses a temporary file and atomic replacement. They also preserve the best validation language loss, so resuming does not forget the previous best model-selection metric; a best-metric improvement updates both `best.pt` and `last.pt`. Checkpoints contain Python-pickled optimizer state: load only files from trusted sources.
 
 For a CPU pipeline check, use configs/debug_model.json and configs/debug_train_cpu.json with a tiny, synthetic fixture manifest. That checks the mechanics only; random/synthetic tokens do not teach language or assistant quality. A mounted Google Drive path can be used as output-dir in Colab. Hosted Colab GPU execution has not yet been performed.
 

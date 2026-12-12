@@ -110,7 +110,7 @@ def main() -> None:
         parser.error("last.pt exists; pass --resume-from explicitly or use a new output directory")
 
     started = time.time()
-    best_validation = math.inf
+    best_validation = trainer.best_validation_loss
     consecutive_skips = 0
     print(json.dumps({
         "event": "training_started",
@@ -145,9 +145,13 @@ def main() -> None:
                 validation_dataset, batch_size=training_config.batch_size
             )
             event.update(validation)
-            if validation["validation_loss"] < best_validation:
-                best_validation = validation["validation_loss"]
+            if validation["validation_loss"] < trainer.best_validation_loss:
+                trainer.best_validation_loss = validation["validation_loss"]
+                best_validation = trainer.best_validation_loss
                 trainer.save_checkpoint(output_dir / "best.pt", batcher=batcher)
+                # Keep last.pt's embedded best metric current, even when
+                # save_every and eval_every are not aligned.
+                trainer.save_checkpoint(output_dir / "last.pt", batcher=batcher)
         print(json.dumps(event, allow_nan=False), flush=True)
         if training_config.save_every and step % training_config.save_every == 0:
             trainer.save_checkpoint(output_dir / "last.pt", batcher=batcher)
@@ -155,6 +159,10 @@ def main() -> None:
     final_validation = trainer.evaluate(
         validation_dataset, batch_size=training_config.batch_size
     )
+    if final_validation["validation_loss"] < trainer.best_validation_loss:
+        trainer.best_validation_loss = final_validation["validation_loss"]
+        trainer.save_checkpoint(output_dir / "best.pt", batcher=batcher)
+    best_validation = trainer.best_validation_loss
     trainer.save_checkpoint(output_dir / "last.pt", batcher=batcher)
     summary = {
         "training_status": "experiment_run_completed",
