@@ -126,10 +126,11 @@ class TestHybridSuperBrain(unittest.TestCase):
         other_config = HybridConfig(
             **{**model.config.__dict__, "dropout": 0.1}
         )
-        with self.assertRaisesRegex(ValueError, "fingerprint mismatch"):
-            HybridInferenceState.load(
-                self._state_path_for_test(state), config=other_config
-            )
+        with tempfile.TemporaryDirectory() as directory:
+            state_path = Path(directory) / "state.pt"
+            state.save(state_path, config=model.config)
+            with self.assertRaisesRegex(ValueError, "fingerprint mismatch"):
+                HybridInferenceState.load(state_path, config=other_config)
         malformed = state.clone()
         malformed.past_key_values = malformed.past_key_values[:-1]
         with self.assertRaisesRegex(ValueError, "layer count"):
@@ -139,16 +140,6 @@ class TestHybridSuperBrain(unittest.TestCase):
                 ids[:, :1], inference_state=state,
                 past_key_values=state.past_key_values, use_cache=True,
             )
-
-    def _state_path_for_test(self, state):
-        import tempfile
-        # Return a persistent path for the duration of this assertion.
-        # The caller removes it via the temporary directory in a dedicated test.
-        directory = tempfile.mkdtemp()
-        path = Path(directory) / "state.pt"
-        state.save(path, config=self._integrated_config())
-        self.addCleanup(__import__("shutil").rmtree, directory, True)
-        return path
 
     def test_integrated_anw_respects_latent_tick_budget(self):
         model = HybridSuperBrain10M(self._integrated_config())
