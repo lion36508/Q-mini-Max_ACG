@@ -55,6 +55,106 @@ class TestHybridSuperBrain(unittest.TestCase):
             anw_max_reasoning_ticks=3,
         )
 
+    @staticmethod
+    def _cognitive_config():
+        base = TestHybridSuperBrain._integrated_config()
+        return HybridConfig(
+            **{
+                **base.__dict__,
+                "enable_cognitive_stack": True,
+                "cognitive_max_events": 8,
+                "cognitive_max_actors": 3,
+                "cognitive_fast_rank": 2,
+                "cognitive_branches": 3,
+                "cognitive_loss_weight": 0.05,
+            }
+        )
+
+    def test_cognitive_stack_is_integrated_into_single_model_training_path(self):
+        torch.manual_seed(801)
+        model = HybridSuperBrain10M(self._cognitive_config()).train()
+        ids = torch.randint(0, model.config.vocab_size, (2, 7))
+        social = torch.randn(2, 2, model.config.d_model)
+        conflict = torch.full((2, 7), 0.2)
+        out = model(
+            ids, labels=ids, reasoning_steps=2,
+            social_observations=social,
+            social_actor_mask=torch.ones(2, 2, dtype=torch.bool),
+            coherence_conflict=conflict,
+        )
+        self.assertTrue(torch.isfinite(out.loss))
+        self.assertTrue(torch.isfinite(out.cognitive_loss))
+        self.assertIsNotNone(out.cognitive_state)
+        self.assertIsNotNone(out.cognitive_diagnostics)
+        self.assertEqual(tuple(out.cognitive_diagnostics.homeostasis.shape), (2, 7, 4))
+        self.assertTrue((out.cognitive_state.event_count == 7).all())
+        expected = (
+            out.language_loss
+            + model.config.cognitive_loss_weight * out.cognitive_loss
+            + model.config.anw_prediction_loss_weight * out.prediction_loss
+            + model.config.anw_confidence_loss_weight * out.confidence_loss
+        )
+        self.assertTrue(torch.allclose(out.loss, expected))
+        out.loss.backward()
+        for parameter in (
+            model.cognitive.branch_transition[0].weight,
+            model.cognitive.branch_value[0].weight,
+            model.cognitive.branch_risk[0].weight,
+        ):
+            self.assertIsNotNone(parameter.grad)
+            self.assertTrue(torch.isfinite(parameter.grad).all())
+        self.assertGreater(float(model.parameter_count()), 0)
+
+    def test_cognitive_session_state_roundtrip_resumes_with_gqa_and_anw(self):
+        torch.manual_seed(802)
+        model = HybridSuperBrain10M(self._cognitive_config()).eval()
+        ids = torch.randint(0, model.config.vocab_size, (1, 10))
+        with torch.inference_mode():
+            full = model(ids, reasoning_steps=2).logits
+            prefix = model(ids[:, :6], use_cache=True, reasoning_steps=2)
+        self.assertIsNotNone(prefix.inference_state.cognitive_state)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "cognitive-session.pt"
+            prefix.inference_state.save(path, config=model.config)
+            restored = HybridInferenceState.load(path, config=model.config)
+            self.assertEqual(
+                int(restored.cognitive_state.event_count[0]), 6
+            )
+            clone = restored.clone()
+            clone.cognitive_state.identity.zero_()
+            self.assertFalse(torch.equal(
+                clone.cognitive_state.identity, restored.cognitive_state.identity
+            ))
+            with torch.inference_mode():
+                resumed = model(
+                    ids[:, 6:], inference_state=restored,
+                    use_cache=True, reasoning_steps=2,
+                )
+        self.assertTrue(torch.allclose(
+            full[:, 6:], resumed.logits, atol=5e-4, rtol=5e-4
+        ))
+        self.assertEqual(
+            int(resumed.inference_state.cognitive_state.event_count[0]), 10
+        )
+        self.assertEqual(
+            int(resumed.inference_state.cognitive_state.attention_count[0]), 10
+        )
+
+    def test_cognitive_stack_rejects_state_or_feedback_when_disabled(self):
+        model = HybridSuperBrain10M(self._integrated_config())
+        ids = torch.randint(0, model.config.vocab_size, (1, 5))
+        with self.assertRaisesRegex(ValueError, "enable_cognitive_stack"):
+            model(ids, observed_outcome=torch.zeros(1, model.config.d_model))
+
+    def test_cognitive_session_requires_matching_batch_state(self):
+        model = HybridSuperBrain10M(self._cognitive_config())
+        ids = torch.randint(0, model.config.vocab_size, (2, 5))
+        single = model.cognitive.initial_state(
+            1, device=torch.device("cpu"), dtype=torch.float32
+        )
+        with self.assertRaisesRegex(ValueError, "batch size mismatch"):
+            model(ids, cognitive_state=single)
+
     def test_integrated_anw_is_one_language_model_forward_path(self):
         torch.manual_seed(21)
         model = HybridSuperBrain10M(self._integrated_config())
