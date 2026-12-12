@@ -149,6 +149,9 @@ def main() -> None:
                 trainer.best_validation_loss = validation["validation_loss"]
                 best_validation = trainer.best_validation_loss
                 trainer.save_checkpoint(output_dir / "best.pt", batcher=batcher)
+                # Keep last.pt's embedded best metric current, even when
+                # save_every and eval_every are not aligned.
+                trainer.save_checkpoint(output_dir / "last.pt", batcher=batcher)
         print(json.dumps(event, allow_nan=False), flush=True)
         if training_config.save_every and step % training_config.save_every == 0:
             trainer.save_checkpoint(output_dir / "last.pt", batcher=batcher)
